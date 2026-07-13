@@ -3,8 +3,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.conf import settings
 from main.serializers import FileMongoSerializer
-from main.crawl import get_files, update_file, provide_update_file
-from main.methods import write_by_django, add_driver_to_redis
+from main.methods import write_by_django
 
 import os
 import logging
@@ -18,7 +17,7 @@ logger = logging.getLogger('web')
 env = environ.Env()
 env.read_env(os.path.join(BASE_DIR, '.env'))
 
-
+"""
 class Command(BaseCommand):   # 3 thread of craw card and 1 thread of find_cards so need 4 separate driver
     help = "Launch the Divar crawler in a 3-thread pool (no web requests)."
 
@@ -45,3 +44,4 @@ class Command(BaseCommand):   # 3 thread of craw card and 1 thread of find_cards
                     logger.exception(f"Crawl thread error: {e}")
 
         logger.info("All threads complete.")
+"""

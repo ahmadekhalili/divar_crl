@@ -1,0 +1,39 @@
+{% extends "main/base.html" %}
+
+{% block title %}لیست کارت‌ها{% endblock %}
+
+{% block content %}
+
+<section class="page-section">
+
+  <div class="page-heading">
+    <div>
+      <h1>کارت‌ها</h1>
+      <p>نمایش ساده و مینیمال آیتم‌های دریافت‌شده از دیتابیس</p>
+    </div>
+
+    <div class="page-heading__meta">
+      {% if properties %}
+        <span>{{ properties|length }} مورد</span>
+      {% else %}
+        <span>بدون داده</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if properties %}
+    <div class="cards-grid">
+      {% for item in properties %}
+        {% include "main/property_card.html" with item=item %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <h2>هنوز کارتی برای نمایش وجود ندارد</h2>
+      <p>بعد از اضافه شدن propertyها، این بخش به‌صورت خودکار پر می‌شود.</p>
+    </div>
+  {% endif %}
+
+</section>
+
+{% endblock %}

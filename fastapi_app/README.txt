@@ -1,7 +1,7 @@
 looger should import from methods
 
 
-uvicorn main:app --host 0.0.0.0 --port 8001 --log-level debug --access-log --reload     # run project
+uvicorn app:app --host 0.0.0.0 --port 8001 --log-level debug --access-log --reload     # run project
 
 in fastapi, everything start from methods/listen_redis. listen to redis and if found records, write it to mongodb.
 

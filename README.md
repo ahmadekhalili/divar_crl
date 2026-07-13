@@ -2,7 +2,7 @@
 
 A Django-based web crawler system for scraping real estate listings from Divar.ir with multi-threaded processing and advanced data extraction capabilities.
 
-## 🚀 Quick Start
+## 🚀 project Starts
 
 ### 1. Prerequisites Installation
 
@@ -12,8 +12,19 @@ A Django-based web crawler system for scraping real estate listings from Divar.i
 - fastapi
 ```bash
 # MongoDB, Redis
-docker run -d --name mongo -p 27017:27017 -v mongo_data:/data/db mongo:latest
-docker run -d --name redis -p 6379:6379 -v redis_data:/data redis/redis-stack-server:latest
+docker run -d --name mongo -p 27017:27017 -v mongo_data:/data/db --network fastapi-network mongo:7
+docker run -d --name redis -p 6379:6379 -v redis_data:/data --network fastapi-network redis/redis-stack-server:latest
+docker run -d \
+  --name postgres \
+  -e POSTGRES_USER=postgres \
+  -e POSTGRES_PASSWORD=a13431343 \
+  -e POSTGRES_DB=divar \
+  -p 5432:5432 \
+  -v postgres-divar-data:/var/lib/postgresql/data \
+  --network fastapi-network \
+  postgres:16
+docker compose up --build -d     # run django (should start server manually) and fastapi containers
+
 
 # Fastapi
 docker compose up --build -d  # start fastapi in 0.0.0.0:8001
@@ -53,14 +64,6 @@ Create `.env` file in project root:
 # 🧪 Testing Configuration
 SECURE_SSL_REDIRECT=False  # Disable for local development
 
-# 🖥️ WebDriver Configuration (Linux)
-DRIVER_PATH1=/mnt/c/chrome/linux/chromedriver-linux64-1/chromedriver
-CHROME_PATH1=/mnt/c/chrome/linux/chrome-headless-shell-linux64-1/chrome-headless-shell
-
-# 🪟 WebDriver Configuration (Windows)
-DRIVER_PATH1_win=C:\chrome\chromedriver-win64-1\chromedriver.exe
-CHROME_PATH1_win=C:\chrome\chrome-win64-1\chrome.exe
-
 # 👤 Chrome Profile (optional)
 CHROME_PROFILE_PATH=C:\\Users\\Admin\\AppData\\Local\\Google\\Chrome\\User Data
 CHROME_PROFILE_FOLDER=Profile 7
@@ -87,7 +90,7 @@ Configure crawler settings in `divar_crl/settings.py`:
 
 ```python
 # 🎯 Target Configuration (must be set together!)
-FILE_STATUS = "https://divar.ir/s/tehran/buy-apartment"
+FILES_URL = "https://divar.ir/s/tehran/buy-apartment"
 CATEGORY = "apartment"  # Options: 'apartment', 'zamin_kolangy', 'vila'
 IS_EJARE = False  # True for rental, False for sale
 
@@ -108,23 +111,9 @@ All three settings must be configured together:
 
 | Setting | Description | Example Values |
 |---------|-------------|----------------|
-| `FILE_STATUS` | Target URL for crawling | Different URLs for each category/type |
+| `FILES_URL` | Target URL for crawling | Different URLs for each category/type |
 | `CATEGORY` | Property type | `apartment`, `zamin_kolangy`, `vila` |
 | `IS_EJARE` | Rental vs Sale | `True` (rental), `False` (sale) |
-
-### 🚗 Multi-Driver Setup
-
-Only configure **Driver 1** in `.env` - additional drivers are auto-generated:
-
-```env
-# ✅ Configure only Driver 1
-DRIVER_PATH1=/path/to/chromedriver1
-CHROME_PATH1=/path/to/chrome1
-
-# ⚡ Auto-generated from template:
-# DRIVER_PATH2, DRIVER_PATH3, DRIVER_PATH4...
-# CHROME_PATH2, CHROME_PATH3, CHROME_PATH4...
-```
 
 **Example Auto-generation:**
 ```
@@ -146,30 +135,15 @@ TEST_MANUAL_CARD_SELECTION = [
 
 ## 🏗️ Architecture Overview
 
-### Core Components
-- **Django App** (`main/`): Crawler logic, REST API, management commands
-- **FastAPI Service** (`fastapi_app/`): File uploads, MongoDB operations
-- **Multi-threading**: Configurable driver pool with Redis coordination
-- **Property Classes**: `Apartment`, `Vila`, `ZaminKolangy` with specialized extraction
+### loggings
+- **card logs**: file level loggins (like ❌ failes saved file..., ✅ saved files..) done after saving files in mongo in fastapi_app/methods
 
-### 📊 Data Flow
-1. **Crawl Command** → Multi-threaded property discovery
-2. **Redis Queue** → Task coordination between drivers  
-3. **MongoDB** → Primary data storage
-4. **File System** → Images and map screenshots
-
-## 🔧 Developer Notes
-
-### 🛠️ Driver Verification
-```bash
-# Check driver version
-/mnt/c/chrome/linux/chrome-headless-shell-linux64-1/chrome --version
-```
 
 ### ⚠️ Important Notes
 - **FastAPI Root**: Don't change FastAPI directory structure - Django media paths are calculated relative to FastAPI location
 - **Error Handling**: Errors are logged but don't re-raise to prevent double exceptions
 - **Thread Safety**: Use Redis for driver coordination in multi-threaded environment
+- **Proxy**: takes from os envirenmont (os.environ.get("HTTP_PROXY", ""))
 
 ### 📝 Logging
 Centralized logging with separate files:
@@ -189,3 +163,12 @@ Centralized logging with separate files:
 - **Redis** (port 6379) - Required for task coordination  
 - **FastAPI** (port 8001) - Required for file operations
 - **PostgreSQL** (port 5432) - Optional additional database
+
+## Redis
+- **uid_url_list** table:
+    data_key: in db like. title_url_list: 1) "Title 1|https://example.com/page1"
+                                          2) "Title 2|https://example.com/page2"
+- **unique_uid** table:
+    used to track unique uids. is like: unique_uid: 1) "uid1" 2) "uid2"
+    Important: `unique_uid` remains untouched, but `uid_url_list` popes by card crawler thread (after crawled)
+- **data_stream** table: - Required for file operations

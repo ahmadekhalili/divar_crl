@@ -1,11 +1,13 @@
-import pymongo
 from django.conf import settings
+
+import pymongo
 import logging # Optional: for logging connection status
 
 logger = logging.getLogger(__name__)
 
 _mongo_client = None
 _mongo_db = None
+
 
 def get_mongo_client():
     """

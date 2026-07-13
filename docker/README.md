@@ -11,7 +11,7 @@ docker start redis mongo  # you should add mongo and redis ipin .env (REDIS_HOST
 ### 🔨 Build & Run
 ```bash
 # Build and run in detached mode
-docker compose up --build -d
+docker compose up --build -d   # rebuild images if have made any changes on Dockerfile.
 
 # Stop the service
 docker compose down

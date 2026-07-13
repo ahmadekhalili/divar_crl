@@ -1,10 +1,12 @@
+from central_logging import init_central_logging, get_logger
+init_central_logging()
+
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from rest_framework.response import Response
 
 from pathlib import Path
-from redis.commands.json.path import Path as RedisPath
 from mapbox_vector_tile import decode
 import numpy as np
 import random
@@ -14,20 +16,20 @@ import re
 from scipy.special import expit
 import requests
 import logging
-import redis
 import json
 import functools
 import threading
 import environ
 
-from .redis_client import REDIS
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-logger = logging.getLogger('web')
-logger_separation = logging.getLogger("web_separation")
-logger_file = logging.getLogger('file')
+
+logger = get_logger('web')
+logger_separation = get_logger("web_separation")     # print on web.log but more cleaner  (without preficts)
+logger_file = get_logger('file')
+logger_card = get_logger('card')  # fastapi logger
 driver_logger = logging.getLogger('driver')
-logger_redis = logging.getLogger('redis')
+
 env = environ.Env()
 env.read_env(os.path.join(BASE_DIR, '.env'))
 
@@ -173,96 +175,75 @@ def get_paths_from_template(full_path: str,
     return siblings
 
 
-def add_driver_to_redis():  # rewrite (refresh with new dirs) if needed
-    DRIVERS_CHROMS = []   # should be list of like: {'uid': None, 'driver_path': .., 'chrome_path': ..}
-    drivers_path = get_paths_from_template(settings.DRIVER_PATH1)
-    chromes_path = get_paths_from_template(settings.CHROME_PATH1)
-    limit = min(settings.DRIVERS_COUNT, len(drivers_path), len(chromes_path))
-    for driver_dir, chrome_dir in zip(drivers_path[:limit], chromes_path[:limit]):  # auto iter based on smallest of drivers_path, chromes_path
-        DRIVERS_CHROMS.append({'uid': None, 'driver_path': driver_dir, 'chrome_path': chrome_dir})
-    REDIS.json().set('drivers_chromes', RedisPath.root_path(), DRIVERS_CHROMS)
-
-
-def get_driver_from_redis():
-    return REDIS.json().get('drivers_chromes')
-
-
-def set_driver_to_redis(data=None):
-    REDIS.json().set('drivers_chromes', RedisPath.root_path(), data)
-    driver_logger.info(f"successfully updates redis 'drivers_chromes")
-
-
-def add_final_card_to_redis(data, file_crawl_extra):
+def close_playwright(playwright, browser, context, page):
+    """Close all Playwright resources in reverse order of creation"""
     try:
-        logger.info(f"going to write in redis data: {data}")
-        REDIS.xadd('data_stream', {'data': json.dumps(data, ensure_ascii=False),
-                                   'file_crawl_extra': json.dumps(file_crawl_extra, ensure_ascii=False)})
+        # ترتیب بستن مهمه: از داخلی‌ترین به خارجی‌ترین
+        if page:
+            page.close()
+        if context:
+            context.close()
+        if browser:
+            browser.close()
+        if playwright:
+            playwright.stop()  # توجه: stop نه close
+            
+        logger.debug(f"closed playwright successfully")
     except Exception as e:
-        logger.error(f"raise error adding file record to the redis. error: {e}")
-        raise   # reraise for upstream workflow
+        logger.debug(f"failed closing playwright. error: {e}")
 
 
-def set_uid_url_redis(cards, data_key='uid_url_list', uid_set_key='unique_uid'):
+def group_based_on_size(urls):
     """
-    cards: list of (title, url)
-    data_key: in db like. title_url_list: 1) "Title 1|https://example.com/page1"
-                                          2) "Title 2|https://example.com/page2"
-    url_set_key: Redis set to track unique uids. is like: unique_uid: 1) "uid1" 2) "uid2"
-    Important: unique_uid remains untouched, but uid_url_list popes by card crawler thread (after crawled)
+    Group URLs based on size parameter in path
+    Extracts numbers from pattern '/high/{number}/' and groups URLs by that number
+    
+    Args:
+        urls: List of URLs to group
+        
+    Returns:
+        Dictionary mapping size numbers to lists of URLs
+        Example: {'14': [url1, url2], '15': [url3]}
     """
-    added_count = 0
-    duplicate_count = 0
-    duplicate_uids = []
-
-    for uid, url in cards:
-        if REDIS.sadd(uid_set_key, uid):  # Returns 1 if added (unique), 0 if already exists
-            REDIS.rpush(data_key, f"{uid}|{url}")  # or use json.dumps({...})
-            added_count += 1
-        else:
-            duplicate_count += 1
-            duplicate_uids.append(uid)
-
-    logger_redis.info(f"duplicates (skiped): {duplicate_count}, duplicate uids: {duplicate_uids}")
-    logger.info(f"---Added cards to redis to start crawl: {added_count}, duplicates not added: {duplicate_count}")
-    return added_count
-
-def get_uid_url_redis():  # return (None, None) in blank is required
-    uid, url = None, None
-    # Blocks until an element is available
-    # suppose 20 threads arrive here; Redis makes each thread block (sleep). They do not consume CPU
-    try:
-        logger_file.info("pending to get card from redis to start crawl...")
-        item = REDIS.blpop("uid_url_list", timeout=settings.CARD_CRAWLER_PENDDINGS)  # pops oldest item (left-most), brpop newest. returns None after 120
-        if item:
-            _, value = item
-            uid, url = value.split("|", 1)  # max split 1
-            remaining = REDIS.llen("uid_url_list")  # get remaining number of items
-            logger_file.info(f"uid & url popped successfully from redis to start crawl. remains cards in db: {remaining}")
-            return uid, url
-        else:
-            logger_file.info(f"there isn't any card in redis to get and crawl.")
-    except Exception as e:
-        logger_file.error(f"Error getting from redis record. error: {e}")
-    return uid, url
+    pattern = r'/high/(\d+)/'
+    urls_grouped = {}
+        
+    for url in urls:
+        match = re.search(pattern, url)
+        if match:
+            num = re.search(pattern, url).group(1)  # number like: '14'
+            if num in urls_grouped:
+                urls_grouped[num].append(url)
+            else:
+                urls_grouped[num] = [url]
+    
+    return urls_grouped       # {'14': [ur1, ur2], ..}
 
 
-def get_files_for_update_redis():  # return (None, None) in blank is required
-    # Blocks until an element is available
-    # suppose 20 threads arrive here; Redis makes each thread block (sleep). They do not consume CPU
-    key_name = "files_for_update"
-    try:
-        logger_file.info("pending to get file to update...")
-        item = REDIS.blpop(key_name, timeout=settings.CARD_CRAWLER_PENDDINGS)  # pops oldest item (left-most), brpop newest. returns None after 120
-        if item:
-            value = json.loads(item[1])
-            remaining = REDIS.llen(key_name)  # get remaining number of items
-            logger_file.info(f"file uid {value['uid']} popped successfully from redis. remains cards in db: {remaining}")
-            return value
-        else:
-            logger_file.info(f"there isn't any card in redis.")
-    except Exception as e:
-        logger_file.error(f"Error getting from redis record. error: {e}")
-    return None
+def get_map_urls_in_size(urls, file, size=None):
+    """
+    Get map URLs grouped by size, or get URLs for a specific size
+    
+    Args:
+        size: Optional size number (as string) to filter by
+        
+    Returns:
+        If size is None: Dictionary of all grouped URLs
+        If size is provided: List of URLs for that size, or None if size not found
+    """
+    logger_file.debug(f"network urls: {urls}")
+    
+    grouped = group_based_on_size(urls)  # {'14': [ur1, ur2], ..}
+    
+    if not size:
+        return grouped
+    
+    if size not in grouped:
+        logger_file.error(f"Size {size} is not exists in map urls. zizes list: {list(grouped.keys())}")
+        file.file_warns.append(f"Size {size} is not exists in map urls.")
+        return None
+    else:
+        return grouped[size]
 
 
 class MapTileHandlerBalad:  # in crawl, its for divar canvas
@@ -326,3 +307,4 @@ class MapTileHandlerBalad:  # in crawl, its for divar canvas
 
 class MapTileHandlerDivar(MapTileHandlerBalad):  # url of pbfs is exact same
     pass
+

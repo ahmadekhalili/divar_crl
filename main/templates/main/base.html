@@ -1,0 +1,72 @@
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>
+    {% block title %}Properties{% endblock %}
+  </title>
+
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+
+  {% block extra_head %}{% endblock %}
+</head>
+
+<body>
+
+  <div class="app-shell">
+
+    <header class="site-header">
+      <div class="site-header__inner">
+
+        <a href="/" class="site-logo">
+          <span class="site-logo__mark">P</span>
+          <span class="site-logo__text">Properties</span>
+        </a>
+
+        <nav class="site-nav">
+          {% if user.is_authenticated %}
+            <span class="site-nav__user">
+              {{ user.username }}
+            </span>
+
+            <form method="post" action="{% url 'user:logout' %}" class="site-nav__form">
+              {% csrf_token %}
+              <button type="submit" class="btn btn--ghost">
+                خروج
+              </button>
+            </form>
+          {% else %}
+            <a href="{% url 'user:login' %}" class="btn btn--ghost">
+              ورود
+            </a>
+          {% endif %}
+        </nav>
+
+      </div>
+    </header>
+
+    <main class="main-content">
+      {% if messages %}
+        <div class="messages">
+          {% for message in messages %}
+            <div class="message message--{{ message.tags }}">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% block content %}{% endblock %}
+    </main>
+
+  </div>
+
+  {% block extra_scripts %}{% endblock %}
+
+</body>
+</html>

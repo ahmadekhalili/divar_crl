@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'main',
+    'user',
 ]
 
 MIDDLEWARE = [
@@ -103,7 +104,7 @@ WSGI_APPLICATION = 'divar_crl.wsgi.application'
 # crate required log files and folder if not exists
 LOG_DIR = Path(BASE_DIR) / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
-for fn in ("django.log", "web.log", "file.log"):
+for fn in ("django.log", "web.log"):
     (LOG_DIR / fn).touch(exist_ok=True)
 
 LOGGING = CENTRAL_LOGGING_CONFIG
@@ -166,24 +167,23 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+LOGIN_REDIRECT_URL = 'main:admin_properties_list'
+LOGOUT_REDIRECT_URL = 'user:login'
+
 MONGO_USER_NAME = quote_plus(env('MONGO_USER_NAME'))
 MONGO_USER_PASS = quote_plus(env('MONGO_USER_PASS'))
 MONGO_DBNAME = os.environ.get('MONGO_DBNAME')
 MONGO_SOURCE = os.environ.get('MONGO_SOURCE', 'admin')
-MONGO_HOST = os.environ.get('MONGO_HOST', '127.0.0.1')
+MONGO_HOST = '127.0.0.1'#os.environ.get('MONGO_HOST', '127.0.0.1')  # fastapi use different MONGO_HOST from django. in .env and it should be 'mongo' (two container connection) but django runs in wsl2 so it is wsl2 -> mongo connection.
 MONGO_PORT = int(os.environ.get('MONGO_PORT', 27017))
-
 # It's often useful to construct the URI here as well
 MONGO_URI = f"mongodb://{MONGO_USER_NAME}:{MONGO_USER_PASS}@{MONGO_HOST}:{MONGO_PORT}/{MONGO_DBNAME}?authSource={MONGO_SOURCE}"
 
-if os_type == "Windows":
-    DRIVER_PATH1 = env("DRIVER_PATH1_win")
-    CHROME_PATH1 = env("CHROME_PATH1_win")
-elif os_type == "Linux":
-    DRIVER_PATH1 = env("DRIVER_PATH1")
-    CHROME_PATH1 = env("CHROME_PATH1")
-else:
-    raise EnvironmentError("Unsupported OS for DRIVER_PATH1")
+REDIS_HOST = '127.0.0.1'#env('REDIS_HOST')
+
+FASTAPI_PUBLIC_HOST = env('FASTAPI_PUBLIC_HOST', default='127.0.0.1')
+FASTAPI_PORT = env.int('FASTAPI_PORT', default=8001)
+FASTAPI_BASE_URL = f"http://{FASTAPI_PUBLIC_HOST}:{FASTAPI_PORT}"
 
 
 AGENTS = [
@@ -232,12 +232,12 @@ AGENTS = [
     "Mozilla/5.0 (X11; Fedora; Linux x86_64; rv:115.0) Gecko/20100101 Firefox/115.0",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36 OPR/106.0.0.0",
 ]
-RETRY_FOR_DRIVER = 2      # retry numbers to attempt and wait to find free driver and exit the card crawler thread?
-CARD_CRAWLER_PENDDINGS = 20     # in sec; how much wait and exit thread.
-DRIVERS_COUNT = 6         # important; number of drivers & chrome to use. crawl threads = DRIVERS_COUNT-1. redis connection = DRIVERS_COUNT + 5
-CARDS_EACH_DRIVER = 3    # how much cards crawl with each driver. agent and .. refresh after CARDS_EACH_DRIVER cards crawled
+CARD_CRAWLER_PENDDINGS = 30     # in sec; how much wait and exit thread.
+#DRIVERS_COUNT = 4         # important; number of drivers & chrome to use. crawl threads = DRIVERS_COUNT-1. redis connection = DRIVERS_COUNT + 5
+#CARDS_EACH_DRIVER = 3    # how much cards crawl with each driver. agent and .. refresh after CARDS_EACH_DRIVER cards crawled
+REDIS_MAX_CONNECTIONS = 10
 
-MAX_FILE_CRAWL = 20   # number of files to crawl
+MAX_FILE_CRAWL = 1  # number of files to crawl, put None if want unlimit (until no more files in redis)
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
 WRITE_REDIS_MONGO = True   # add each crawled card to redis (enable redis/mongo flow | use django own db)
@@ -245,20 +245,21 @@ WRITE_REDIS_MONGO = True   # add each crawled card to redis (enable redis/mongo 
 # ignore all threads, only 1 thread
 TEST_MANUAL_CARD_SELECTION = []#[('test_uid', 'https://divar.ir/v/%DB%B7%DB%B6-%D9%85%D8%AA%D8%B1%DB%8C-%D8%AA%DA%A9-%D8%AE%D9%88%D8%A7%D8%A8-%D8%AF%D8%B1%DB%8C%D8%A7%DA%86%D9%87/AaZuK16s')]
 
-# apartment, ejare
-#FILE_STATUS =  "https://divar.ir/s/tehran/rent-apartment?has-photo=true&map_bbox=51.09297561645508%2C35.56098556518555%2C51.6052131652832%2C35.8353385925293&map_interaction=list_only_used&map_place_hash=1%7C%7Capartment-rent"
-# apartment, forosh
-FILE_STATUS =  "https://divar.ir/s/tehran/buy-apartment?has-photo=true&map_bbox=51.09297561645508%2C35.56098556518555%2C51.6052131652832%2C35.8353385925293&map_interaction=list_only_used&map_place_hash=1%7C%7Capartment-sell"
-# vila, forosh
-#FILE_STATUS = "https://divar.ir/s/tehran/buy-villa?has-photo=true&map_bbox=51.092976%2C35.517476%2C51.605213%2C35.878675&map_interaction=list_only_used&map_place_hash=1%7C%7Chouse-villa-sell"
-# vila, ejare
-#FILE_STATUS = "https://divar.ir/s/tehran/rent-villa?has-photo=true&map_bbox=51.09297561645508%2C35.56098556518555%2C51.6052131652832%2C35.8353385925293&map_interaction=list_only_used&map_place_hash=1%7C%7Chouse-villa-rent"
-# zamin_kolangy, forosh:
-#FILE_STATUS = "https://divar.ir/s/tehran/buy-old-house?has-photo=true&map_bbox=51.092976%2C35.517476%2C51.605213%2C35.878675&map_interaction=list_only_used&map_place_hash=1%7C%7Cplot-old"
-# zamin_kolangy, ejare:
-#FILE_STATUS = "nadarad"
-
+def FILES_URL(category, is_ejare):
+    if category == "apartment" and is_ejare:
+        return "https://divar.ir/s/tehran/rent-apartment?has-photo=true&map_bbox=51.09297561645508%2C35.56098556518555%2C51.6052131652832%2C35.8353385925293&map_interaction=list_only_used&map_place_hash=1%7C%7Capartment-rent"
+    elif category == "apartment" and not is_ejare:
+        return "https://divar.ir/s/tehran/buy-apartment?has-photo=true&map_bbox=51.09297561645508%2C35.56098556518555%2C51.6052131652832%2C35.8353385925293&map_interaction=list_only_used&map_place_hash=1%7C%7Capartment-sell"
+    elif category == "vila" and is_ejare:
+        return "https://divar.ir/s/tehran/rent-villa?has-photo=true&map_bbox=51.09297561645508%2C35.56098556518555%2C51.6052131652832%2C35.8353385925293&map_interaction=list_only_used&map_place_hash=1%7C%7Chouse-villa-rent"
+    elif category == "vila" and not is_ejare:
+        return "https://divar.ir/s/tehran/buy-villa?has-photo=true&map_bbox=51.092976%2C35.517476%2C51.605213%2C35.878675&map_interaction=list_only_used&map_place_hash=1%7C%7Chouse-villa-sell"
+    elif category == "zamin_kolangy" and not is_ejare:
+        return "https://divar.ir/s/tehran/buy-old-house?has-photo=true&map_bbox=51.092976%2C35.517476%2C51.605213%2C35.878675&map_interaction=list_only_used&map_place_hash=1%7C%7Cplot-old"
+    else:  # amin_kolangy_ejare and .... nadarad
+        return
 CATEGORY = "apartment"  # can be 'apartment', 'zamin_kolangy', 'vila' each one in it own mongo table
 IS_EJARE = False             # can be True, False    # if True, get ejare houses (vadie, ejare atts added in same table)
 
+RETRY = 2
 UPDATE_PERIOD = ['1 day', '1 week', 'unlimited']

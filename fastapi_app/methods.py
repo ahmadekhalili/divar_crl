@@ -1,19 +1,23 @@
 import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))  # Add parent directory to Python path to import central_logging
-# now you should import packages from django root dir as source
 
 from central_logging import init_central_logging, get_logger
 init_central_logging()
 
+from django.conf import settings
+
 from fastapi import HTTPException
 from httpx import AsyncClient, Limits, HTTPError
+from datetime import datetime, date
+from zoneinfo import ZoneInfo
 from typing import List, Dict
 import redis.asyncio as redis
-from pymongo import ReturnDocument
+from pymongo import ReturnDocument, DESCENDING
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from redis.exceptions import ResponseError as RedisResponseError
 from typing import Any
+from bson import ObjectId
 import aiofiles
 import urllib.parse
 import environ
@@ -21,13 +25,9 @@ import logging
 import os
 import sys
 import json
-from datetime import datetime
-from zoneinfo import ZoneInfo
-import django
-from django.conf import settings
 
 from fastapi_app.mongo_client import db
-from fastapi_app.models import ApartmentItem
+from fastapi_app.models import get_file
 from divar_crl.settings import DEBUG
 
 # Step 1: Add project root (C:\backs\divar_crl) to sys.path
@@ -41,6 +41,7 @@ r = redis.Redis(host=env("REDIS_HOST"))
 
 card_logger = get_logger('cards')
 logger = get_logger('fastapi')
+logger_file = get_logger('file')
 
 
 class FileCrawl:
@@ -123,9 +124,9 @@ async def upload_and_get_image_paths(
     return uploaded_paths
 
 
-async def save_to_mongodb(data: Dict[str, Any], filecrawl):  # dont sames multiple instance just for log readable (card_logger.info(message_to_write))
+async def save_to_mongodb(data: Dict[str, Any], filecrawl, category):  # dont sames multiple instance just for log readable (card_logger.info(message_to_write))
     """
-    Validate incoming `data` dict against ApartmentItem, generate a unique uid
+    Validate incoming `data` dict against file model, generate a unique uid
     if not present, and upsert into MongoDB.
     """
     logger.info(f"save_to_mongodb just started. {filecrawl}")
@@ -143,10 +144,10 @@ async def save_to_mongodb(data: Dict[str, Any], filecrawl):  # dont sames multip
         now = datetime.now(ZoneInfo("UTC"))   # mongo default saves in UTC in any way!
         data["created_at"] = now
 
-        logger.debug("Starting save_to_mongodb for redis_record: %r", data)
+        logger.debug("Starting save_to_mongodb for redis_record. keys: %r", data.keys())
         # 2. Validate & normalize with Pydantic
-        item = ApartmentItem(**data)
-        logger.info("Validated ApartmentItem; uid=%s, name=%s", item.uid, getattr(item, "title", "<no title>"))
+        item = get_file(category=category, data=data)
+        logger.info("Validated file model; uid=%s, name=%s", item.uid, getattr(item, "title", "<no title>"))
 
         # 3. Prepare the document for MongoDB
         doc = item.dict()
@@ -154,7 +155,7 @@ async def save_to_mongodb(data: Dict[str, Any], filecrawl):  # dont sames multip
         # doc["_id"] = item.uid
 
         # 4. Upsert into `file` collection
-        collection = getattr(db, data['category'])
+        collection = getattr(db, category)
         result = await collection.insert_one(doc)
         logger.info("Inserted new document in mongo db with _id=%s", result.inserted_id)
         uid, url = getattr(filecrawl, 'uid', None), getattr(filecrawl, 'url', None)
@@ -166,11 +167,51 @@ async def save_to_mongodb(data: Dict[str, Any], filecrawl):  # dont sames multip
         message_to_write = f"{symbol} - (uid={uid}, url={url})  errors: {file_errors}  warns: {file_warns}"
         card_logger.info(message_to_write)
     except Exception as e:
-        message = f"Failed to save {data.get('category')} to MongoDB. totaly skaped save_to_mongodb func. error: {e}"
+        message = f"Failed to save {category} category to MongoDB. totaly skaped save_to_mongodb func. error: {e}"
         logger.error(message)
 
 
+def serialize_mongo_value(value):
+    if isinstance(value, ObjectId):
+        return str(value)
+
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+
+    if isinstance(value, list):
+        return [serialize_mongo_value(item) for item in value]
+
+    if isinstance(value, dict):
+        return {
+            key: serialize_mongo_value(val)
+            for key, val in value.items()
+        }
+    return value
+
+
+async def read_from_mongo(filters=None, record_numbers=10, check_exists_field=True):
+    """
+    Read the latest records from MongoDB.
+
+    Args:
+        filters: MongoDB query filter. Example: filters = {"is_personal": None}
+        record_numbers: Number of records to return.
+    """
+    filters = filters or {}
+    mongo_filters = {}  # if filters is blank, mongo_filters must blank too
+    if filters:
+        if check_exists_field:
+            mongo_filters  = {key: {"$eq": value, "$exists": True} for key, value in filters.items()}  # debone in khat, recordhaiee ke aslan field "is_personal" ham nadarand match mishod, vali alan had dashtand field ham shart morede nazar (True, False,..) match mishavad
+        else:
+            mongo_filters  = {key: {"$eq": value} for key, value in filters.items()}
+
+    records = await db.apartment.find(mongo_filters).sort("_id", DESCENDING).limit(record_numbers).to_list(length=record_numbers)
+
+    return records
+
+
 async def listen_redis():   # always listens to redis and if a record added read and write to mongo
+    logger.debug("conragulation! listen_redis started")
     stream = 'data_stream'
     group = 'fastapi_group'
     consumer_name = 'fastapi_1'
@@ -197,10 +238,11 @@ async def listen_redis():   # always listens to redis and if a record added read
                         filecrawl = None   # prevent reference error
                         data = json.loads(entry[b'data'])  # data is exact type was written to redis. if was list is list, if was dic is dict. it is now dict because in django crawl.add_finall_card_to_redis we set dict
                         file_crawl_extra = json.loads(entry[b'file_crawl_extra'])
+                        category = file_crawl_extra.pop('category', None)
 
-                        logger.debug("Processing message %s: %r", msg_id, data)
+                        logger.debug("Processing message %s: {'uid': %r, ...}", msg_id, data.get('uid'))
                         filecrawl = FileCrawl(uid=data['uid'], url=data['url'], **file_crawl_extra)  # auto set attrs
-                        await save_to_mongodb(data, filecrawl)
+                        await save_to_mongodb(data, filecrawl, category)
                         await r.xack(stream, group, msg_id)  # sign as proceed message
                         if DEBUG == False:
                             await r.xdel(stream, group, msg_id)  # dont fill ram with thousands of records
