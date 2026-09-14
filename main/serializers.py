@@ -19,8 +19,7 @@ logger_file = logging.getLogger('file')
 
 class CreateListSerializer(serializers.ListSerializer):
     def create(self, validated_data):
-        # pull the collection out of the child serializer's Meta
-        coll = self.child.Meta.model
+        coll = self.child.get_collection()
         result = coll.insert_many(validated_data)
         # attach each new ObjectId back into its dict
         for item, _id in zip(validated_data, result.inserted_ids):
@@ -57,11 +56,14 @@ class FileMongoSerializer(serializers.Serializer):
     url = serializers.URLField(help_text="Original listing URL.")
 
     class Meta:
-        # point at your pymongo collection
-        mongo_db = get_mongo_db()
-        model = mongo_db.file
+        collection_name = 'file'
         # tell DRF to use our bulk‐creator when many=True
         list_serializer_class = CreateListSerializer
+
+    @classmethod
+    def get_collection(cls):
+        """Resolve MongoDB lazily, only when serializer data is persisted."""
+        return get_mongo_db()[cls.Meta.collection_name]
 
     def validate_phone(self, value):
         """
@@ -83,7 +85,7 @@ class FileMongoSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         # single‐object insert
-        coll = self.Meta.model
+        coll = self.get_collection()
         result = coll.insert_one(validated_data)
         validated_data['_id'] = result.inserted_id
         return validated_data

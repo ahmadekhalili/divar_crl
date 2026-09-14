@@ -3,7 +3,7 @@ init_central_logging()
 
 from django.conf import settings
 
-from .models import ApartmentItem, ZaminKolangyItem, VilaItem
+from .schemas import ApartmentItem, ZaminKolangyItem, VilaItem
 
 import logging
 import time
@@ -15,12 +15,12 @@ from pathlib import Path
 
 from .methods import close_playwright, get_map_urls_in_size, MapTileHandlerDivar
 from .redis_client import set_uid_url_redis, get_uid_url_redis, add_final_card_to_redis
-from .init import get_browser_simple, PkayWrightStealth
+from .init import get_browser_simple, get_browser, PkayWrightStealth
 
 logger = get_logger('web')
 logger_separation = get_logger("web_separation")     # print on web.log but more cleaner  (without preficts)
 logger_file = get_logger('file')
-logger_card = get_logger('card')  # fastapi logger
+logger_card = get_logger('cards')  # fastapi logger
 BASE_DIR = Path(__file__).resolve().parent.parent
 env = environ.Env()
 env.read_env(os.path.join(BASE_DIR, '.env'))
@@ -1486,7 +1486,7 @@ def get_cards_urluid(location_to_search=False, limited_max_files=False):
     # if limited_max_files True, grab cards apears in one screen (roughly 25 cards). limited_max_files False, scroll until reach end of page.
     # if location_to_search False, search for all properties
     unique_cards_counts = 0
-    playwright, browser, context, page = get_browser_simple()
+    playwright, browser, context, page = get_browser()
     base_url = "https://divar.ir"
     url = settings.FILES_URL(settings.CATEGORY, settings.IS_EJARE)
     try:
@@ -1669,7 +1669,7 @@ def crawl_file_batch(page, batch_size=50):
                     file_crawl.file.mahale = mahale
                     file_crawl.run(page)  # fills .file
 
-                    if settings.WRITE_REDIS_MONGO:  # model_dump convert 'created_at' to str error is avoided. is_ejare should no conflicts with 'ejare' price inside redis
+                    if settings.WRITE_REDIS_POSTGRES:
                         add_final_card_to_redis({**file_crawl.file.model_dump(), "is_ejare": is_ejare},
                                                 { "category": category, "file_errors": file_crawl.file_errors, 'file_warns': file_crawl.file_warns}  # keys should be same with file_crawl attrs
                                             )
@@ -1679,6 +1679,13 @@ def crawl_file_batch(page, batch_size=50):
                     logger_file.error(f"failed cart to crawl. error: {e}")
                     errors.append(f"failed cart to crawl. error: {e}")
                     raise
+
+                finally:
+                    symbol = "✅" if not file_crawl.file_errors else "❌"
+                    if symbol == "✅" and file_crawl.file_warns:
+                        symbol = "✅⚠️"
+                    message_to_write = f"{symbol} - (uid={uid}, url={url})  errors: {file_crawl.file_errors}  warns: {file_crawl.file_warns}"
+                    logger_card.info(message_to_write)
 
             except Exception as e:
                 errors.append(f"Failed totally. error: {e}")

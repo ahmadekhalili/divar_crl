@@ -113,9 +113,14 @@ LOGGING = CENTRAL_LOGGING_CONFIG
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["POSTGRES_DBNAME"],
+        "USER": os.environ["POSTGRES_USERNAME"],
+        "PASSWORD": os.environ["POSTGRES_USERPASS"],
+        "HOST": os.environ.get("POSTGRES_HOST", "127.0.0.1"),
+        "PORT": os.environ.get("POSTGRES_PORT", "5432"),
+        "CONN_MAX_AGE": 60,
     }
 }
 
@@ -240,7 +245,7 @@ REDIS_MAX_CONNECTIONS = 10
 MAX_FILE_CRAWL = 1  # number of files to crawl, put None if want unlimit (until no more files in redis)
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
-WRITE_REDIS_MONGO = True   # add each crawled card to redis (enable redis/mongo flow | use django own db)
+WRITE_REDIS_POSTGRES = True
 
 # ignore all threads, only 1 thread
 TEST_MANUAL_CARD_SELECTION = []#[('test_uid', 'https://divar.ir/v/%DB%B7%DB%B6-%D9%85%D8%AA%D8%B1%DB%8C-%D8%AA%DA%A9-%D8%AE%D9%88%D8%A7%D8%A8-%D8%AF%D8%B1%DB%8C%D8%A7%DA%86%D9%87/AaZuK16s')]

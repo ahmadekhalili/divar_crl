@@ -1,33 +1,16 @@
 <article class="property-card">
-
-  <a href="{{ item.url }}" class="property-card__link">
+  <a href="{{ item.url }}" class="property-card__link"{% if item.url|slice:':4' == 'http' %} target="_blank" rel="noopener noreferrer"{% endif %}>
+    <div class="property-card__body">
+      <h2 class="property-card__title">{{ item.title|default:"بدون عنوان" }}</h2>
+      <p class="property-card__price">{{ item.price }}</p>
+    </div>
 
     <div class="property-card__image">
       {% if item.image_thumbnail %}
-        <img
-          src="{{ item.image_thumbnail }}"
-          alt="{{ item.title }}"
-          loading="lazy"
-        >
+        <img src="{{ item.image_thumbnail }}" alt="تصویر {{ item.title }}" loading="lazy">
       {% else %}
-        <div class="property-card__placeholder">
-          بدون تصویر
-        </div>
+        <div class="property-card__placeholder">بدون تصویر</div>
       {% endif %}
     </div>
-
-    <div class="property-card__body">
-      <h2 class="property-card__title">
-        {{ item.title|default:"بدون عنوان" }}
-      </h2>
-
-      <div class="property-card__footer">
-        <span class="uid-badge">
-          UID: {{ item.uid }}
-        </span>
-      </div>
-    </div>
-
   </a>
-
 </article>

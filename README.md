@@ -11,7 +11,7 @@ A Django-based web crawler system for scraping real estate listings from Divar.i
 - redis
 - fastapi
 ```bash
-# MongoDB, Redis
+# build containers (mongo, redis, postgres, fastapi)
 docker run -d --name mongo -p 27017:27017 -v mongo_data:/data/db --network fastapi-network mongo:7
 docker run -d --name redis -p 6379:6379 -v redis_data:/data --network fastapi-network redis/redis-stack-server:latest
 docker run -d \
@@ -23,13 +23,11 @@ docker run -d \
   -v postgres-divar-data:/var/lib/postgresql/data \
   --network fastapi-network \
   postgres:16
-docker compose up --build -d     # run django (should start server manually) and fastapi containers
+docker compose up --build -d     # this runs fastapi container in background. django should start manually
 
-
-# Fastapi
-docker compose up --build -d  # start fastapi in 0.0.0.0:8001
-# or
-uvicorn main:app --host 0.0.0.0 --port 8001 --log-level debug --access-log --reload
+# resume containers
+docker start mongo redis postgres
+docker start fastapi_app      # or test fastapi manually: uvicorn main:app --host 0.0.0.0 --port 8001 --log-level debug --access-log --reload
 
 # other comands
 python manage.py crawl  # 🏃‍♂️ Start crawling (multi-threaded), recommended set socks5 proxy (http proxy not works)

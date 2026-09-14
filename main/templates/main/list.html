@@ -1,26 +1,14 @@
 {% extends "main/base.html" %}
+{% load static %}
 
-{% block title %}لیست کارت‌ها{% endblock %}
+{% block title %}آگهی‌های املاک{% endblock %}
+
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'css/properties.css' %}">
+{% endblock %}
 
 {% block content %}
-
-<section class="page-section">
-
-  <div class="page-heading">
-    <div>
-      <h1>کارت‌ها</h1>
-      <p>نمایش ساده و مینیمال آیتم‌های دریافت‌شده از دیتابیس</p>
-    </div>
-
-    <div class="page-heading__meta">
-      {% if properties %}
-        <span>{{ properties|length }} مورد</span>
-      {% else %}
-        <span>بدون داده</span>
-      {% endif %}
-    </div>
-  </div>
-
+<section class="properties-list" aria-label="آگهی‌های املاک">
   {% if properties %}
     <div class="cards-grid">
       {% for item in properties %}
@@ -28,12 +16,7 @@
       {% endfor %}
     </div>
   {% else %}
-    <div class="empty-state">
-      <h2>هنوز کارتی برای نمایش وجود ندارد</h2>
-      <p>بعد از اضافه شدن propertyها، این بخش به‌صورت خودکار پر می‌شود.</p>
-    </div>
+    <div class="empty-state">آگهی‌ای برای نمایش وجود ندارد.</div>
   {% endif %}
-
 </section>
-
 {% endblock %}

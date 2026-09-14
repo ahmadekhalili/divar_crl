@@ -1,1 +1,112 @@
-test
+{% extends "main/base.html" %}
+{% load static %}
+
+{% block title %}{{ property.title|default:"جزئیات ملک" }}{% endblock %}
+
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'css/properties.css' %}">
+  <link rel="stylesheet" href="{% static 'css/property-detail.css' %}">
+{% endblock %}
+
+{% block content %}
+<section class="property-detail">
+  <section class="property-gallery" aria-label="تصاویر ملک">
+    <div class="property-gallery__stage">
+      {% for image_src in property.image_srcs %}
+        <img
+          class="property-gallery__image{% if not forloop.first %} is-hidden{% endif %}"
+          src="{{ image_src }}"
+          alt="تصویر {{ forloop.counter }} از {{ property.title }}"
+          data-gallery-image
+        >
+      {% empty %}
+        <div class="property-gallery__empty">بدون تصویر</div>
+      {% endfor %}
+
+      {% if property.image_srcs|length > 1 %}
+        <button class="property-gallery__arrow property-gallery__arrow--previous" type="button" aria-label="تصویر قبلی" data-gallery-previous>‹</button>
+        <button class="property-gallery__arrow property-gallery__arrow--next" type="button" aria-label="تصویر بعدی" data-gallery-next>›</button>
+      {% endif %}
+    </div>
+  </section>
+
+  <form class="property-form" method="post">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+      <div class="property-form__error" role="alert">{{ form.non_field_errors }}</div>
+    {% endif %}
+
+    <div class="property-field property-field--title">
+      <label for="{{ form.title.id_for_label }}">عنوان</label>
+      {{ form.title }}
+      {{ form.title.errors }}
+    </div>
+
+    <div class="property-field">
+      <label for="{{ form.metraj.id_for_label }}">متراژ</label>
+      {{ form.metraj }}
+      {{ form.metraj.errors }}
+    </div>
+
+    <div class="property-field">
+      <label for="{{ form.age.id_for_label }}">سن بنا</label>
+      {{ form.age }}
+      {{ form.age.errors }}
+    </div>
+
+    <div class="property-field">
+      <label for="{{ form.otagh.id_for_label }}">تعداد اتاق</label>
+      {{ form.otagh }}
+      {{ form.otagh.errors }}
+    </div>
+
+    <div class="property-field">
+      <label for="{{ form.total_price.id_for_label }}">قیمت کل</label>
+      {{ form.total_price }}
+      {{ form.total_price.errors }}
+    </div>
+
+    <div class="property-field">
+      <label for="{{ form.price_per_meter.id_for_label }}">قیمت هر متر</label>
+      {{ form.price_per_meter }}
+      {{ form.price_per_meter.errors }}
+    </div>
+
+    <div class="property-field property-field--description">
+      <label for="{{ form.description.id_for_label }}">توضیحات</label>
+      {{ form.description }}
+      {{ form.description.errors }}
+    </div>
+
+    <label class="property-checkbox" for="{{ form.is_personal.id_for_label }}">
+      {{ form.is_personal }}
+      <span>آگهی شخصی است</span>
+    </label>
+
+    <button class="property-submit" type="submit">ذخیره تغییرات</button>
+  </form>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (() => {
+    const images = Array.from(document.querySelectorAll("[data-gallery-image]"));
+    const previous = document.querySelector("[data-gallery-previous]");
+    const next = document.querySelector("[data-gallery-next]");
+
+    if (images.length < 2 || !previous || !next) return;
+
+    let currentIndex = 0;
+    const showImage = (newIndex) => {
+      images[currentIndex].classList.add("is-hidden");
+      currentIndex = (newIndex + images.length) % images.length;
+      images[currentIndex].classList.remove("is-hidden");
+    };
+
+    previous.addEventListener("click", () => showImage(currentIndex - 1));
+    next.addEventListener("click", () => showImage(currentIndex + 1));
+  })();
+</script>
+{% endblock %}

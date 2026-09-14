@@ -4,7 +4,7 @@ init_central_logging()
 logger = get_logger('fastapi')
 logger.info("init_central_logging imported successfully")
 
-from main.models import ApartmentItem, ZaminKolangyItem, VilaItem
+from main.schemas import ApartmentItem, ZaminKolangyItem, VilaItem
 logger.info("app.models imported successfully")
 
 def get_file(category, data):
