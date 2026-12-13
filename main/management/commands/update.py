@@ -5,17 +5,10 @@ from django.conf import settings
 from main.serializers import FileMongoSerializer
 from main.methods import write_by_django
 
-import os
 import logging
-import environ
 import threading
 
-from pathlib import Path
-
-BASE_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger('web')
-env = environ.Env()
-env.read_env(os.path.join(BASE_DIR, '.env'))
 
 """
 class Command(BaseCommand):   # 3 thread of craw card and 1 thread of find_cards so need 4 separate driver

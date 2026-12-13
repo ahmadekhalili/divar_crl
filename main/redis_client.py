@@ -22,7 +22,13 @@ pool = redis.ConnectionPool(
     decode_responses=True,  # This makes Redis return strings instead of bytes
     max_connections=settings.REDIS_MAX_CONNECTIONS,  # 💡‌ قانون سرانگشتی: تعداد اتصال‌های همزمان = تعداد تردها + 10٪ بافر
     host=settings.REDIS_HOST,
-    port=6379
+    port=settings.REDIS_PORT,
+    db=settings.REDIS_DB,
+    password=settings.REDIS_PASSWORD,
+    socket_connect_timeout=5,
+    # The crawler's BLPOP must be allowed to wait for its configured timeout.
+    socket_timeout=max(10, settings.CARD_CRAWLER_PENDDINGS + 5),
+    health_check_interval=30,
 )
 
 REDIS = redis.Redis(connection_pool=pool)
@@ -30,9 +36,11 @@ REDIS = redis.Redis(connection_pool=pool)
 
 def add_final_card_to_redis(data, file_crawl_extra):
     try:
-        logger.info(f"going to write in redis data: {data}")
-        REDIS.xadd('data_stream', {'data': json.dumps(data, ensure_ascii=False),
+        message_id = REDIS.xadd(settings.CRAWL_STREAM, {'data': json.dumps(data, ensure_ascii=False),
                                    'file_crawl_extra': json.dumps(file_crawl_extra, ensure_ascii=False)})
+        logger.info("Queued crawl uid=%s stream=%s message_id=%s (awaiting PostgreSQL worker)",
+                    data.get('uid'), settings.CRAWL_STREAM, message_id)
+        return message_id
     except Exception as e:
         logger.error(f"raise error adding file record to the redis. error: {e}")
         raise   # reraise for upstream workflow
@@ -59,7 +67,7 @@ def set_uid_url_redis(cards, data_key='uid_url_list', uid_set_key='unique_uid'):
             duplicate_uids.append(card['uid'])
 
     logger_redis.info(f"duplicates (skiped): {duplicate_count}, duplicate uids: {duplicate_uids}")
-    message = 'Added cards to redis to start crawl: {added_count}, duplicates not added: {duplicate_count}'
+    message = f'Added cards to redis: {added_count}, duplicates not added: {duplicate_count}'
     if duplicate_count:
         message = '️️⚠️ ' + message
     logger.info(message)
@@ -67,7 +75,6 @@ def set_uid_url_redis(cards, data_key='uid_url_list', uid_set_key='unique_uid'):
 
 
 def get_uid_url_redis():  # return (None, None) in blank is required
-    uid, url = None, None
     # Blocks until an element is available
     # suppose 20 threads arrive here; Redis makes each thread block (sleep). They do not consume CPU
     try:
@@ -75,15 +82,21 @@ def get_uid_url_redis():  # return (None, None) in blank is required
         item = REDIS.blpop("uid_url_list", timeout=settings.CARD_CRAWLER_PENDDINGS)  # pops oldest item (left-most), brpop newest. returns None after 120
         if item:
             _, value = item
-            card  = json.loads(value)
+            card = json.loads(value)
+            if not isinstance(card, dict):
+                raise ValueError("Input card must be an object")
             remaining = REDIS.llen("uid_url_list")  # get remaining number of items
             logger_file.info(f"uid & url popped successfully from redis to start crawl. remains cards in db: {remaining}")
-            return card['uid'], card['url'], card.get('mahale', '')
+            return card.get('uid', ''), card.get('url', ''), card.get('mahale', '')
         else:
             logger_file.info(f"there isn't any card in redis to get and crawl.")
+            return None, None, ''
+    except (ValueError, TypeError, KeyError):
+        logger_file.exception("Malformed input card")
+        return '', '', ''
     except Exception as e:
         logger_file.error(f"Error getting from redis record. error: {e}")
-    return card['uid'], card['url'], card.get('mahale', '')
+        raise
 
 
 def get_files_for_update_redis():  # return (None, None) in blank is required

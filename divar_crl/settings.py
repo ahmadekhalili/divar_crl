@@ -102,7 +102,7 @@ REST_FRAMEWORK = {
 WSGI_APPLICATION = 'divar_crl.wsgi.application'
 
 # crate required log files and folder if not exists
-LOG_DIR = Path(BASE_DIR) / "logs"
+LOG_DIR = Path(os.environ.get('DIVAR_LOG_DIR', str(BASE_DIR / 'logs')))
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 for fn in ("django.log", "web.log"):
     (LOG_DIR / fn).touch(exist_ok=True)
@@ -175,8 +175,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 LOGIN_REDIRECT_URL = 'main:admin_properties_list'
 LOGOUT_REDIRECT_URL = 'user:login'
 
-MONGO_USER_NAME = quote_plus(env('MONGO_USER_NAME'))
-MONGO_USER_PASS = quote_plus(env('MONGO_USER_PASS'))
+MONGO_USER_NAME = quote_plus(env('MONGO_USER_NAME', default=''))
+MONGO_USER_PASS = quote_plus(env('MONGO_USER_PASS', default=''))
 MONGO_DBNAME = os.environ.get('MONGO_DBNAME')
 MONGO_SOURCE = os.environ.get('MONGO_SOURCE', 'admin')
 MONGO_HOST = '127.0.0.1'#os.environ.get('MONGO_HOST', '127.0.0.1')  # fastapi use different MONGO_HOST from django. in .env and it should be 'mongo' (two container connection) but django runs in wsl2 so it is wsl2 -> mongo connection.
@@ -184,7 +184,20 @@ MONGO_PORT = int(os.environ.get('MONGO_PORT', 27017))
 # It's often useful to construct the URI here as well
 MONGO_URI = f"mongodb://{MONGO_USER_NAME}:{MONGO_USER_PASS}@{MONGO_HOST}:{MONGO_PORT}/{MONGO_DBNAME}?authSource={MONGO_SOURCE}"
 
-REDIS_HOST = '127.0.0.1'#env('REDIS_HOST')
+# REDIS_HOST in the legacy .env is the FastAPI container hostname. Preserve
+# localhost for the Windows/WSL crawler; Docker overrides DJANGO_REDIS_HOST.
+REDIS_HOST = env('DJANGO_REDIS_HOST', default='127.0.0.1')
+REDIS_PORT = env.int('REDIS_PORT', default=6379)
+REDIS_DB = env.int('REDIS_DB', default=0)
+REDIS_PASSWORD = env('REDIS_PASS', default='') or None
+
+CRAWL_STREAM = env('CRAWL_STREAM', default='data_stream')
+CRAWL_CONSUMER_GROUP = env('CRAWL_CONSUMER_GROUP', default='django_group')
+CRAWL_DEAD_LETTER_STREAM = env('CRAWL_DEAD_LETTER_STREAM', default='data_stream:failed')
+CRAWL_RETRY_IDLE_MS = env.int('CRAWL_RETRY_IDLE_MS', default=60000)
+CRAWL_MAX_DELIVERIES = env.int('CRAWL_MAX_DELIVERIES', default=5)
+CRAWL_PAGE_ATTEMPTS = env.int('CRAWL_PAGE_ATTEMPTS', default=3)
+CRAWL_TITLE_TIMEOUT_MS = env.int('CRAWL_TITLE_TIMEOUT_MS', default=10000)
 
 FASTAPI_PUBLIC_HOST = env('FASTAPI_PUBLIC_HOST', default='127.0.0.1')
 FASTAPI_PORT = env.int('FASTAPI_PORT', default=8001)
@@ -242,7 +255,7 @@ CARD_CRAWLER_PENDDINGS = 30     # in sec; how much wait and exit thread.
 #CARDS_EACH_DRIVER = 3    # how much cards crawl with each driver. agent and .. refresh after CARDS_EACH_DRIVER cards crawled
 REDIS_MAX_CONNECTIONS = 10
 
-MAX_FILE_CRAWL = 1  # number of files to crawl, put None if want unlimit (until no more files in redis)
+MAX_FILE_CRAWL = 4  # number of files to crawl, put None if want unlimit (until no more files in redis)
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
 WRITE_REDIS_POSTGRES = True

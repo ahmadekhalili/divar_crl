@@ -1,18 +1,27 @@
+"""At-least-once Redis delivery with idempotent PostgreSQL persistence."""
+
 import json
 import os
 import socket
-from pathlib import Path
-from urllib.parse import urlparse
+import threading
+from datetime import datetime, timezone as datetime_timezone
+from uuid import uuid4
 
-import requests
 from django.conf import settings
-from django.db import models, transaction
-from redis.exceptions import ResponseError
+from django.core.exceptions import ValidationError
+from django.db import close_old_connections, connections, models, transaction
+from django.db.utils import InterfaceError, OperationalError, ProgrammingError
+from django.utils import timezone
+from redis.exceptions import RedisError, ResponseError
+from pydantic import ValidationError as PayloadValidationError
 
 from central_logging import get_logger
 from main.models import Apartment, Vila, ZaminKolangy
 from main.redis_client import REDIS
 from main.schemas import ApartmentItem, VilaItem, ZaminKolangyItem
+from main.listing_integrity import CriticalListingError, required_listing_data
+from main.card_logging import card_result_line
+from main.prices import PRICE_FIELDS, parse_toman_v1
 
 
 logger = get_logger("web")
@@ -24,86 +33,267 @@ PROPERTY_TYPES = {
     "vila": (VilaItem, Vila),
 }
 
-
-def download_images(urls, uid):
-    destination = settings.BASE_DIR / Path(
-        os.environ["SCREENSHOT_IMAGE_PATH"].format(uid=uid)
-    )
-    destination.mkdir(parents=True, exist_ok=True)
-    paths = []
-
-    with requests.Session() as session:
-        for url in urls:
-            response = session.get(url, stream=True, timeout=10)
-            response.raise_for_status()
-            filename = Path(urlparse(url).path).name.replace("..", "_") or "unnamed"
-            file_path = destination / filename
-            with file_path.open("wb") as image:
-                for chunk in response.iter_content(chunk_size=65536):
-                    image.write(chunk)
-            paths.append(str(file_path))
-
-    return paths
+# XADD must succeed before acknowledgement. Preserve the source for other groups.
+DEAD_LETTER_SCRIPT = """
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if #pending == 0 or pending[1][2] ~= ARGV[3] then return 0 end
+redis.call('XADD', KEYS[2], '*',
+    'source_stream', KEYS[1], 'source_id', ARGV[2],
+    'data', ARGV[4], 'file_crawl_extra', ARGV[5],
+    'error', ARGV[6], 'deliveries', ARGV[7], 'failed_at', ARGV[8])
+return redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+"""
 
 
-def save_to_postgres(data, category):
+def message_list(value):
+    if value is None:
+        return []
+    return [str(item) for item in value] if isinstance(value, list) else [str(value)]
+
+
+def save_to_postgres(data, category, extra=None, received_at=None):
     try:
         schema, model = PROPERTY_TYPES[category]
-    except KeyError as error:
+    except (KeyError, TypeError) as error:
         raise ValueError(f"Unsupported property category: {category}") from error
 
-    item = schema.model_validate(data)
+    raw_data = json.loads(json.dumps(data, default=str))
+    data = required_listing_data(data)
+    extra = extra or {}
+    errors = message_list(extra.get("file_errors"))
+    warnings = message_list(extra.get("file_warns"))
+    # Crawl schemas are raw text drafts. Normalize prices before validation and
+    # restore Decimal values for the database; never pass through binary floats.
+    for name in PRICE_FIELDS:
+        try:
+            amount = parse_toman_v1(data.get(name))
+        except ValueError as error:
+            amount = None
+            errors.append(f"{name}: {error}; original retained in raw_data")
+        data[name] = format(amount, "f") if amount is not None else None
+    if len(data["title"]) > 255:
+        warnings.append("title truncated to 255 characters; full value retained in raw_data")
+        data["title"] = data["title"][:255]
+    defaults = {
+        "is_ejare": settings.IS_EJARE,
+        "created_at": received_at or timezone.now(),
+        "url": f"https://divar.ir/v/{data['uid']}",
+    }
+    if not data.get("created_at"):
+        data["created_at"] = defaults["created_at"]
+    # Optional malformed fields must not discard a card with valid title/uid.
+    # Preserve every original value, and replace only rejected typed values.
+    for _ in range(len(schema.model_fields) + 1):
+        try:
+            item = schema.model_validate(data)
+            break
+        except PayloadValidationError as error:
+            for problem in error.errors():
+                name = problem["loc"][0]
+                if name in ("uid", "title") or name not in schema.model_fields:
+                    raise
+                errors.append(f"{name}: {problem['msg']}; original retained in raw_data")
+                if name in defaults:
+                    data[name] = defaults[name]
+                else:
+                    data.pop(name, None)
+    else:
+        raise ValueError("Could not normalize optional listing fields")
+    uid = item.uid
     values = item.model_dump(exclude={"uid", "created_at", "updated_at"})
-    if values["image_srcs"]:
-        values["image_paths"] = download_images(values["image_srcs"], item.uid)
+    for name in PRICE_FIELDS:
+        values[name] = parse_toman_v1(values.get(name))
+    expected = ["metraj", "rough_time", "rough_address"]
+    expected.extend(["vadie", "ejare"] if item.is_ejare else ["total_price", "price_per_meter"])
+    if category in ("apartment", "vila"):
+        expected.extend(["age", "otagh"])
+    if category == "vila":
+        expected.append("zamin_metraj")
+    for name in expected:
+        if values.get(name) in (None, "") and not any(message.startswith(name + ":") for message in errors):
+            warnings.append(f"{name}: not available in extracted data")
+    crawled_at = item.updated_at or item.created_at
+    if timezone.is_naive(crawled_at):
+        crawled_at = timezone.make_aware(crawled_at)
+    values["last_crawled_at"] = crawled_at
+    values["raw_data"] = raw_data
+    if not values["image_paths"]:
+        # CDN availability must not gate persistence. Preserve previous downloads.
+        values.pop("image_paths")
 
     for field in model._meta.concrete_fields:
-        if values.get(field.name) is None and isinstance(
+        if field.name in values and values[field.name] is None and isinstance(
             field, (models.CharField, models.TextField)
         ):
             values[field.name] = ""
 
+    candidate = model(uid=uid, **values)
+    for field in model._meta.concrete_fields:
+        if field.name not in values or field.name in ("raw_data", "last_crawled_at"):
+            continue
+        try:
+            field.clean(values[field.name], candidate)
+        except ValidationError as error:
+            errors.append(f"{field.name}: {'; '.join(error.messages)}; original retained in raw_data")
+            if isinstance(field, (models.CharField, models.TextField)):
+                if field.name == "url":
+                    values[field.name] = defaults["url"]
+                else:
+                    values[field.name] = str(values[field.name] or "")[:field.max_length or None]
+            elif field.null:
+                values[field.name] = None
+            else:
+                values[field.name] = field.get_default()
+    values["crawl_errors"] = list(dict.fromkeys(errors))
+    values["crawl_warnings"] = list(dict.fromkeys(warnings))
+    candidate = model(uid=uid, **values)
+    candidate.full_clean(validate_unique=False, validate_constraints=False)
     with transaction.atomic():
-        instance, _ = model.objects.update_or_create(uid=item.uid, defaults=values)
-
+        instance, created = model.objects.select_for_update().get_or_create(
+            uid=uid, defaults=values
+        )
+        if not created and (
+            instance.last_crawled_at is None or crawled_at > instance.last_crawled_at
+        ):
+            for name, value in values.items():
+                setattr(instance, name, value)
+            instance.save(update_fields=[*values, "updated_at"])
+    instance._crawl_event_errors = values["crawl_errors"]
+    instance._crawl_event_warnings = values["crawl_warnings"]
     return instance
 
 
-def listen_redis():
-    stream = "data_stream"
-    group = "django_group"
-    consumer = f"django-{socket.gethostname()}-{os.getpid()}"
+class RedisPostgresWorker:
+    def __init__(self, client=None, stop_event=None):
+        self.client = client if client is not None else REDIS
+        self.stop_event = stop_event if stop_event is not None else threading.Event()
+        self.stream = settings.CRAWL_STREAM
+        self.group = settings.CRAWL_CONSUMER_GROUP
+        self.dead_letter_stream = settings.CRAWL_DEAD_LETTER_STREAM
+        self.retry_idle_ms = settings.CRAWL_RETRY_IDLE_MS
+        self.max_deliveries = settings.CRAWL_MAX_DELIVERIES
+        if self.retry_idle_ms < 1 or self.max_deliveries < 1:
+            raise ValueError("CRAWL_RETRY_IDLE_MS and CRAWL_MAX_DELIVERIES must be positive")
+        if self.dead_letter_stream == self.stream:
+            raise ValueError("The crawl and dead-letter streams must be different")
+        self.consumer = f"django-{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:8]}"
+        self.claim_cursor = "0-0"
 
-    try:
-        REDIS.xgroup_create(stream, group, id="0", mkstream=True)
-    except ResponseError as error:
-        if "BUSYGROUP" not in str(error):
+    def ensure_group(self):
+        try:
+            self.client.xgroup_create(self.stream, self.group, id="0", mkstream=True)
+        except ResponseError as error:
+            if "BUSYGROUP" not in str(error):
+                raise
+
+    def process_message(self, message_id, entry):
+        close_old_connections()
+        data, extra = {}, {}
+        try:
+            data = json.loads(entry["data"])
+            extra = json.loads(entry["file_crawl_extra"])
+            if not isinstance(extra, dict):
+                raise ValueError("file_crawl_extra must be an object")
+            if extra.get("crawl_status") == "failed":
+                raise CriticalListingError("Crawler exhausted critical title/uid extraction")
+            received_at = datetime.fromtimestamp(int(message_id.split("-")[0]) / 1000, datetime_timezone.utc)
+            instance = save_to_postgres(data, extra["category"], extra, received_at=received_at)
+        except (OperationalError, InterfaceError, ProgrammingError):
+            # Outages must not send otherwise valid records to the failed stream.
             raise
+        except Exception as error:
+            logger.exception("Failed to persist Redis message %s", message_id)
+            pending = self.client.xpending_range(
+                self.stream, self.group, message_id, message_id, 1
+            )
+            terminal = isinstance(extra, dict) and extra.get("crawl_status") == "failed"
+            if pending and (terminal or pending[0]["times_delivered"] >= self.max_deliveries):
+                moved = self.client.eval(
+                    DEAD_LETTER_SCRIPT, 2, self.stream, self.dead_letter_stream,
+                    self.group, message_id, self.consumer,
+                    entry.get("data", ""), entry.get("file_crawl_extra", ""),
+                    f"{type(error).__name__}: {error}"[:4000],
+                    pending[0]["times_delivered"], timezone.now().isoformat(),
+                )
+                if moved:
+                    logger.error("Archived failed message %s in %s", message_id, self.dead_letter_stream)
+                    result = data if isinstance(data, dict) else {}
+                    metadata = extra if isinstance(extra, dict) else {}
+                    errors = message_list(metadata.get("file_errors"))
+                    if not terminal or not errors:
+                        errors.append(f"Failed to save: {type(error).__name__}: {error}")
+                    card_logger.info(card_result_line(
+                        result.get("uid"), result.get("url"), errors,
+                        message_list(metadata.get("file_warns")), failed=True,
+                    ))
+            return
+        finally:
+            close_old_connections()
 
-    logger.info("Django Redis consumer started")
+        # transaction.atomic has committed. Never XDEL: other groups or replay
+        # may still need the original message.
+        if self.client.xack(self.stream, self.group, message_id):
+            card_logger.info(card_result_line(
+                instance.uid, instance.url,
+                instance._crawl_event_errors, instance._crawl_event_warnings,
+            ))
+            logger.info("PostgreSQL committed uid=%s message_id=%s", instance.uid, message_id)
 
-    while True:
-        messages = REDIS.xreadgroup(
-            group, consumer, {stream: ">"}, count=10, block=5000
+    def run_once(self, block=True):
+        claimed = self.client.xautoclaim(
+            self.stream, self.group, self.consumer, self.retry_idle_ms,
+            self.claim_cursor, count=1,
+        )
+        self.claim_cursor, entries = claimed[:2]
+        if len(claimed) > 2 and claimed[2]:
+            logger.warning("Source entries deleted while pending: %s", claimed[2])
+        processed = 0
+        for message_id, entry in entries:
+            if self.stop_event.is_set():
+                return processed
+            self.process_message(message_id, entry)
+            processed += 1
+        if self.stop_event.is_set():
+            return processed
+        kwargs = {"count": 1}
+        if block and not processed:
+            kwargs["block"] = 5000
+        messages = self.client.xreadgroup(
+            self.group, self.consumer, {self.stream: ">"}, **kwargs
         )
         for _, entries in messages:
             for message_id, entry in entries:
-                try:
-                    data = json.loads(entry["data"])
-                    extra = json.loads(entry["file_crawl_extra"])
-                    category = extra.pop("category")
-                    instance = save_to_postgres(data, category)
-                except Exception:
-                    logger.exception("Failed to persist Redis message %s", message_id)
-                    continue
+                if self.stop_event.is_set():
+                    return processed
+                self.process_message(message_id, entry)
+                processed += 1
+        return processed
 
-                REDIS.xack(stream, group, message_id)
-                if not settings.DEBUG:
-                    REDIS.xdel(stream, message_id)
-                card_logger.info(
-                    "Saved %s uid=%s errors=%s warns=%s",
-                    category,
-                    instance.uid,
-                    extra.get("file_errors", []),
-                    extra.get("file_warns", []),
-                )
+    def run(self, once=False):
+        delay = 1
+        try:
+            while not self.stop_event.is_set():
+                try:
+                    self.ensure_group()
+                    logger.info(
+                        "Django Redis consumer started consumer=%s stream=%s group=%s",
+                        self.consumer, self.stream, self.group,
+                    )
+                    while not self.stop_event.is_set():
+                        processed = self.run_once(block=not once)
+                        delay = 1
+                        if once and not processed and self.claim_cursor == "0-0":
+                            return
+                except (RedisError, OperationalError, InterfaceError, ProgrammingError):
+                    logger.exception("Worker connection failed; retrying in %ss", delay)
+                    connections.close_all()
+                    if once:
+                        raise
+                    self.stop_event.wait(delay)
+                    delay = min(delay * 2, 30)
+        finally:
+            connections.close_all()
+
+
+def listen_redis(stop_event=None, once=False):
+    RedisPostgresWorker(stop_event=stop_event).run(once=once)

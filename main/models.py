@@ -1,4 +1,8 @@
 from django.db import models
+from django.core.validators import MinValueValidator
+from decimal import Decimal
+
+from .prices import display_price
 
 
 class Property(models.Model):
@@ -10,8 +14,8 @@ class Property(models.Model):
     is_ejare = models.BooleanField()
     title = models.CharField(max_length=255, blank=True)
     metraj = models.CharField(max_length=50, blank=True)
-    total_price = models.CharField(max_length=100, blank=True)
-    price_per_meter = models.CharField(max_length=100, blank=True)
+    total_price = models.DecimalField(max_digits=24, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal(0))])
+    price_per_meter = models.DecimalField(max_digits=24, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal(0))])
     description = models.TextField(blank=True)
     tags = models.JSONField(default=list, blank=True)
     rough_time = models.CharField(max_length=255, blank=True)
@@ -28,9 +32,23 @@ class Property(models.Model):
     expired = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
+    last_crawled_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    crawl_errors = models.JSONField(default=list, blank=True)
+    crawl_warnings = models.JSONField(default=list, blank=True)
+    raw_data = models.JSONField(default=dict, blank=True)
 
     class Meta:
         abstract = True
+        constraints = [
+            models.CheckConstraint(condition=models.Q(total_price__gte=0) | models.Q(total_price__isnull=True), name="%(app_label)s_%(class)s_total_price_nonnegative"),
+            models.CheckConstraint(condition=models.Q(price_per_meter__gte=0) | models.Q(price_per_meter__isnull=True), name="%(app_label)s_%(class)s_price_per_meter_nonnegative"),
+        ]
+
+    def display_price(self, field, empty=""):
+        return display_price(getattr(self, field), self.raw_data, field, empty=empty)
+
+    def __str__(self):
+        return f"{self.uid} — {self.title}" if self.title else self.uid
 
 
 class Apartment(Property):

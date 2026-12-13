@@ -47,13 +47,10 @@ environ.Env.read_env(os.path.join(Path(__file__).resolve().parent.parent, '.env'
 class Test(APIView):
     """Simple fallback approach for closing the map button"""
     def get(self, request):
+        from .models import Property
         title, ob_driver = None, None
-        #rn = crawl_file_batch(page, 1)
-        #title = json.loads('{\"mahale\": \"\\u06a9\\u06cc\\u0627\\u0646\\u0634\\u0647\\u0631\"}')
         #rn = get_cards_urluid("کیانشهر", limited_max_files=True)
-        crawl_files()
-
-        #ob_driver = PkayWrightStealth()
+        #crawl_files()
         try:
             url = "https://divar.ir/v/%D9%81%D8%B1%D9%88%D8%B4-%D9%88%DB%8C%DA%98%D9%87-%D8%AF%D9%88-%DA%A9%D9%84%D9%87-%D9%85%D8%AD%D8%AF%D9%88%D8%AF%D9%87-%D8%A8%D9%84%D9%88%D8%A7%D8%B1-%D8%A7%D9%85%D8%A7%D9%85-%D8%B1%D8%B6%D8%A7/QaEGFijk"
             #ob_driver.page.goto(url, timeout=20000)
@@ -63,7 +60,8 @@ class Test(APIView):
         finally:
             if ob_driver:
                 ob_driver.close()
-
+        ps = Property.objects.first()
+        print(f"{ps.id}, {ps.total_price}")
         return Response({'success': f'Simple test completed, title: {title}'})
 
 '''
@@ -97,7 +95,7 @@ def admin_properties_list(request):
             "title": title,
             "image_thumbnail": image_thumbnail,
             "url": detail_url,
-            "price": prop.total_price or "قیمت توافقی",
+            "price": prop.display_price("total_price", empty="قیمت توافقی"),
         })
     return render(request, "main/list.html", {"properties": properties_card})
 

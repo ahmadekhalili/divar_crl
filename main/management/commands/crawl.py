@@ -1,28 +1,20 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from django.conf import settings
 
-from main.serializers import FileMongoSerializer
 from main.crawl import get_cards_urluid, crawl_files
 
-import os
 import sys
 import signal
 import logging
-import environ
 import threading
 
-from pathlib import Path
-
-BASE_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger('web')
-env = environ.Env()
-env.read_env(os.path.join(BASE_DIR, '.env'))
 
 
 class Command(BaseCommand):
-    help = "Launch the Divar crawler in a 3-thread pool (no web requests)."
+    help = "Crawl listings and queue final results for the PostgreSQL worker."
 
     def __init__(self):
         super().__init__()
@@ -42,5 +34,7 @@ class Command(BaseCommand):
         location_to_search = 'کیانشهر'
 
         #unique_cards_counts = get_cards_urluid(location_to_search)
-        crawl_files()
-        logger.info("All threads complete.")
+        status, errors = crawl_files()
+        if not status:
+            raise CommandError("Crawl did not complete: " + "; ".join(errors))
+        logger.info("Crawl finished. PostgreSQL persistence is handled by the Redis worker.")

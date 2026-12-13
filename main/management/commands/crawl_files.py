@@ -6,19 +6,12 @@ from django.conf import settings
 from main.serializers import FileMongoSerializer
 from main.crawl import get_cards_urluid, crawl_files, get_cards_urluid
 
-import os
 import sys
 import signal
 import logging
-import environ
 import threading
 
-from pathlib import Path
-
-BASE_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger('web')
-env = environ.Env()
-env.read_env(os.path.join(BASE_DIR, '.env'))
 
 
 class Command(BaseCommand):

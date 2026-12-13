@@ -1,0 +1,102 @@
+"""Run with the full crawler environment, rather than the minimal worker image."""
+
+import os
+from unittest.mock import Mock, patch
+
+from django.test import SimpleTestCase, override_settings
+from django.core.management import call_command, CommandError
+
+from .crawl import Apartment, GetElement, GetValue, Vila, crawl_file_batch, crawl_files
+from .redis_client import get_uid_url_redis
+from .schemas import VilaItem
+
+
+class CrawlerWiringTests(SimpleTestCase):
+    def setUp(self):
+        environment = patch.dict(os.environ, {"screenshot_map_path": "media/file_{uid}/file_mapes"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_actual_cardbox_uid_parser_excludes_tracking_parameters(self):
+        ok, uid = GetElement(Mock()).get_uid("/v/listing/Ab12_-34?tracker_session_id=wrong")
+        self.assertTrue(ok)
+        self.assertEqual(uid, "Ab12_-34")
+
+    def test_vila_uses_its_own_schema_instead_of_mutating_apartment_fields(self):
+        card = Vila(uid="Ab12_-34", is_ejare=False)
+        self.assertIsInstance(card.file, VilaItem)
+        self.assertEqual(card.file.zamin_metraj, "")
+
+    def test_missing_price_rows_use_the_requested_category_fields(self):
+        card = Vila(uid="Ab12_-34", is_ejare=False)
+        card.file.zamin_metraj = "100"
+        card.file.total_price = "2000"
+        card.file.price_per_meter = "20"
+        page = Mock()
+        page.locator.return_value.all.return_value = []
+        result = GetValue(page, file_crawl=card).get_tprice_pprice_floor("zamin_metraj", "total_price", "price_per_meter")
+        self.assertEqual(result, ("100", "2000", "20"))
+        self.assertEqual(len(card.file_errors), 1)
+
+    def test_recovered_title_is_not_flagged_as_failed_by_finally(self):
+        card = Apartment(uid="Ab12_-34", is_ejare=False)
+        card.file.url = "https://divar.ir/v/Ab12_-34"
+        with patch("main.crawl.prepare_listing_page", return_value=("Recovered", ["Title recovered after 2 page attempts"])):
+            title = GetValue(Mock(), file_crawl=card).get_title_of_file()
+        self.assertEqual(title, "Recovered")
+        self.assertEqual(card.file_errors, [])
+        self.assertEqual(card.file_warns, ["Title recovered after 2 page attempts"])
+
+    def test_empty_input_queue_returns_a_clean_sentinel(self):
+        with patch("main.redis_client.REDIS.blpop", return_value=None):
+            self.assertEqual(get_uid_url_redis(), (None, None, ""))
+
+    def test_crawler_never_emits_a_second_card_summary_after_publication(self):
+        with patch("main.crawl.get_uid_url_redis", return_value=("Ab12_-34", "/v/Ab12_-34", "Area")), \
+                patch("main.crawl.crawl_and_publish", return_value=(True, {"file_errors": []})), \
+                self.assertNoLogs("cards", level="INFO"):
+            complete, errors = crawl_file_batch(Mock(), batch_size=1)
+        self.assertTrue(complete)
+        self.assertEqual(errors, [])
+
+    @override_settings(MAX_FILE_CRAWL=51)
+    def test_browser_remains_open_across_batches(self):
+        driver = Mock()
+        closed, sizes = [], []
+
+        def next_page():
+            self.assertFalse(closed, "Browser was closed before the next batch")
+            return driver.page
+
+        def batch(page, size):
+            sizes.append(size)
+            return True, []
+
+        driver.get_new_page.side_effect = next_page
+        with patch("main.crawl.PkayWrightStealth", return_value=driver), \
+                patch("main.crawl.crawl_file_batch", side_effect=batch), \
+                patch("main.crawl.close_playwright", side_effect=lambda *args: closed.append(True)):
+            complete, errors = crawl_files()
+        self.assertTrue(complete)
+        self.assertEqual(sizes, [50, 1])
+        self.assertEqual(closed, [True])
+
+    @override_settings(MAX_FILE_CRAWL=None)
+    def test_unlimited_crawl_stops_cleanly_when_the_queue_is_empty(self):
+        with patch("main.crawl.PkayWrightStealth"), \
+                patch("main.crawl.crawl_file_batch", return_value=(False, [])), \
+                patch("main.crawl.close_playwright"):
+            self.assertEqual(crawl_files(), (True, []))
+
+    @override_settings(MAX_FILE_CRAWL=1)
+    def test_publication_failure_is_not_reported_as_success(self):
+        with patch("main.crawl.PkayWrightStealth"), \
+                patch("main.crawl.crawl_file_batch", return_value=(False, ["Redis unavailable"])), \
+                patch("main.crawl.close_playwright"):
+            self.assertEqual(crawl_files(), (False, ["Redis unavailable"]))
+
+    def test_crawl_command_returns_an_error_when_publication_fails(self):
+        with patch("main.management.commands.crawl.crawl_files", return_value=(False, ["Redis unavailable"])), \
+                patch("main.management.commands.crawl.signal.signal"), \
+                self.assertRaisesMessage(CommandError, "Redis unavailable"):
+            call_command("crawl")

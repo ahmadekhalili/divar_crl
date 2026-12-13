@@ -4,6 +4,8 @@ init_central_logging()
 from django.conf import settings
 
 from .schemas import ApartmentItem, ZaminKolangyItem, VilaItem
+from .listing_integrity import clean_title, listing_identity, prepare_listing_page
+from .crawl_pipeline import crawl_and_publish
 
 import logging
 import time
@@ -20,7 +22,6 @@ from .init import get_browser_simple, get_browser, PkayWrightStealth
 logger = get_logger('web')
 logger_separation = get_logger("web_separation")     # print on web.log but more cleaner  (without preficts)
 logger_file = get_logger('file')
-logger_card = get_logger('cards')  # fastapi logger
 BASE_DIR = Path(__file__).resolve().parent.parent
 env = environ.Env()
 env.read_env(os.path.join(BASE_DIR, '.env'))
@@ -520,16 +521,11 @@ class GetElement:    # get specific element and return its value
         return False, "Could not find URL element"
 
     def get_uid(self, url):
-        """
-        استخراج UID از URL
-        این متد نیازی به تغییر ندارد چون با DOM کاری ندارد
-        """
         try:
-            uid = url.rstrip("/").split("/")[-1]
-            logger.debug(f"successfully obtained uid: {uid}")
+            uid, _ = listing_identity("", url)
             return True, uid
-        except Exception as e:
-            return False, f"couldn't get uid from card's url. url: {e}"
+        except ValueError as error:
+            return False, str(error)
 
 
     def get_phone(self):
@@ -812,36 +808,16 @@ class GetValue:       # get final values ready to add in file fields
         return list(image_srcs)
 
     def get_title_of_file(self):
-        """
-        Get the title of the file/listing page
-        Retries multiple times with page refresh if needed
-        """
-        for i in range(settings.RETRY):
-            try:
-                # Wait for title element to be visible and get its text
-                title_locator = self.page.locator("h1[class*='page-title__title']")
-                title_locator.wait_for(state='visible', timeout=10000)
-                title = title_locator.text_content().strip()
-                logger.info(f"title crawld (retry {i+1}/{settings.RETRY}): {title}")
-                return title
-                
-            except Exception as e:
-                try:  # retry
-                    message = f"couldn't get title of the card. refresh page. "
-                    logger_file.error(f"couldn't get title of the card. refresh page. retry {i+1}/{settings.RETRY}. error: {e}")
-                    self.screenshot_in_title_sec(self.file_crawl.file.uid, file_name=f"screenshot_in_title_error_retry{i + 1}")
-                    self.file_crawl.file_warns.append(f'title retry, saved: screenshot_in_title_error_retry{i + 1}')
-                    time.sleep(1)
-                    # Refresh the page in Playwright
-                    self.page.goto(self.file_crawl.file.url)
-                    if i+1 == settings.RETRY:
-                        return self.file_crawl.file.title   # return default (dynamic programming)
-                except Exception as e:  # exit
-                    logger_file.error(f"raise error in title section. unable to retry. exit. error: {e}")
-                    return self.file_crawl.file.title
-            finally:
-                if i+1 == settings.RETRY:
-                    self.file_crawl.file_errors.append(message)  # we dont want flaged the card as 'failure' if successfuly grabed after retry some retry
+        # The pipeline freezes a verified title before optional extraction starts.
+        if self.file_crawl.file.title:
+            return clean_title(self.file_crawl.file.title)
+        title, warnings = prepare_listing_page(
+            self.page, self.file_crawl.file.uid, self.file_crawl.file.url,
+            attempts=settings.CRAWL_PAGE_ATTEMPTS,
+            timeout_ms=settings.CRAWL_TITLE_TIMEOUT_MS,
+        )
+        self.file_crawl.file_warns.extend(warnings)
+        return title
 
 
     def screenshot_in_title_sec(self, uid, file_name):
@@ -917,7 +893,7 @@ class GetValue:       # get final values ready to add in file fields
         except Exception as e:
             logger_file.error(f"couldn't get {verbose1}, {verbose2}, {verbose3} the card. error: {e}")
             self.file_crawl.file_errors.append(f"couldn't get {verbose1}, {verbose2}, {verbose3} the card.")
-            return self.file_crawl.file.total_price, file.price_per_meter, file.floor_number  # return default values
+            return tuple(getattr(self.file_crawl.file, name, None) for name in (verbose1, verbose2, verbose3))
 
 
     def get_vadie_ejare_andsoon(self):  # get vadie, ejare, vadie_exchange, floor_number
@@ -1412,8 +1388,7 @@ class ZaminKolangy(Apartment):  # general_features, specs, features removed
 class Vila(Apartment):  # file data same with apartment
     def __init__(self, uid, is_ejare):
         super().__init__(uid, is_ejare)
-        self.file.zamin_metraj = ''
-        del self.file.floor_number
+        self.file = VilaItem(uid=uid, is_ejare=is_ejare, url="")
 
     def crawl_main_data(self, page):
         # Extract the title
@@ -1589,7 +1564,7 @@ def get_cards_urluid(location_to_search=False, limited_max_files=False):
                         else:
                             logger.error(f"Could not retrieve title and url of the card. title error: {sucs_title}, url error: {sucs_url}")
 
-                    if sucs_url[0] and sucs_title[0] and sucs_url[1] not in cached_urls_of_cards:
+                    if sucs_url[0] and sucs_uid[0] and sucs_uid[1] not in cached_urls_of_cards:
                         # absolute_url = urljoin(base_url, sucs_url[1])
                         cards.append({'uid': sucs_uid[1], 'url': sucs_url[1], 'mahale': location_to_search})  # sucs_url[1] is full url
                     else:  # some carts are blank, required to skip them
@@ -1642,106 +1617,64 @@ def is_page_expired(page, url):
 
 
 def crawl_file_batch(page, batch_size=50):
-    category, is_ejare, is_saved_to_redis  = settings.CATEGORY, settings.IS_EJARE, False
+    factories = {"apartment": Apartment, "zamin_kolangy": ZaminKolangy, "vila": Vila}
+    category, is_ejare = settings.CATEGORY, settings.IS_EJARE
+    if category not in factories:
+        raise ValueError(f"Unsupported category: {category}")
+    if not settings.WRITE_REDIS_POSTGRES:
+        raise ValueError("WRITE_REDIS_POSTGRES must be enabled to persist crawl results")
     errors = []
-    for i in range(batch_size):  # now each thread can crawl more cards. after ending previouse crawl, return and take from redis and crawl
-        uid, url, mahale = get_uid_url_redis()  # wait until 120 sec to arrive new records
-        is_saved_to_redis = False
-        if url and uid:
-            url = "https://divar.ir" + url  # url is like: /v/فروش-آپارتمان-تکواحدی-کیانشهر-ب
-            max_retry = 2
-            try:  # "retry for re crawl the file. attempts: {i + 1}/{max_retry}" f"max retry. going to refetch from redis."
-                if category == 'apartment':
-                    file_instance = Apartment
-                elif category == 'zamin_kolangy':
-                    file_instance = ZaminKolangy
-                elif category == 'vila':
-                    file_instance = Vila
-                logger_separation.info("----------")
-                logger_file.info(f"--going to card {uid}. card url: {url}")
-                page.goto(url, timeout=60000)  # 60 second timeout, required or shown blank chrome without crawling
-                time.sleep(2)
-                file_crawl = file_instance(uid=uid, is_ejare=is_ejare)
-                logger_file.info(f"selected file_crawl category {category}: {file_crawl}")
-                try:
-                    file_crawl.file.url = url  # save url before crawl others
-                    file_crawl.file.uid = uid
-                    file_crawl.file.mahale = mahale
-                    file_crawl.run(page)  # fills .file
-
-                    if settings.WRITE_REDIS_POSTGRES:
-                        add_final_card_to_redis({**file_crawl.file.model_dump(), "is_ejare": is_ejare},
-                                                { "category": category, "file_errors": file_crawl.file_errors, 'file_warns': file_crawl.file_warns}  # keys should be same with file_crawl attrs
-                                            )
-                        is_saved_to_redis = True
-
-                except Exception as e:
-                    logger_file.error(f"failed cart to crawl. error: {e}")
-                    errors.append(f"failed cart to crawl. error: {e}")
-                    raise
-
-                finally:
-                    symbol = "✅" if not file_crawl.file_errors else "❌"
-                    if symbol == "✅" and file_crawl.file_warns:
-                        symbol = "✅⚠️"
-                    message_to_write = f"{symbol} - (uid={uid}, url={url})  errors: {file_crawl.file_errors}  warns: {file_crawl.file_warns}"
-                    logger_card.info(message_to_write)
-
-            except Exception as e:
-                errors.append(f"Failed totally. error: {e}")
-                return False, errors
-
-        else:
-            message = "exit crawling. there isn't any uid url in db."
-            errors.append(message)
-            logger.info(message)
-            return False, errors  # exit from two scops
-
-        if i+1 == batch_size:  # now we can crawl if batch_size is 1
-            logger.info('batch crawl endup refresh page for next batch')
-            break      # exit
-
-    return True, errors
-
-def crawl_files():  # handles batching and iterates through crawl_file_batch
-    batch_size = 50
-    max_files = remaining_files = settings.MAX_FILE_CRAWL
-    max_files_iter = math.ceil(max_files / batch_size) if max_files else 0  #.ceil round to upper integer, for example: 150/50=3, 151/50=4
-    errors, page = [], None
-    
-    while max_files is None or max_files_iter:    # keep crawling until there isnt any record in redis to craw (get_uid_url_redis is None)
-        current_batch_size = min(batch_size, remaining_files) if remaining_files else batch_size
-        
+    for _ in range(batch_size):
+        uid, url, mahale = get_uid_url_redis()
+        if uid is None and url is None:
+            logger.info("No more cards in the input queue.")
+            return False, errors
+        logger_separation.info("----------")
+        logger_file.info("Crawling uid=%s url=%s", uid, url)
         try:
-            
-            if not page:  # in first loop, we need to initialize
-                ob_driver = PkayWrightStealth()    # if put inside while opens new page in every loop.
-                page = ob_driver.page
-            else:     # in next loops, we should refresh page for clear footprints 
-                page = ob_driver.get_new_page()
-                logger.info(f"page refreshed for next batch.")
-                
-            if page:
-                logger.info(f"page loaded. ready to crawl {current_batch_size} files in this batch.")
-                status, errors_batch = crawl_file_batch(page=page, batch_size=current_batch_size)
-                errors.extend(errors_batch)     # errors is list of strings (not list of lists)
-                
-                if status:     # only update counters if crawling was successful
-                    remaining_files -= current_batch_size
-                    max_files_iter -= 1
-                else:
-                    logger.error(f"stop further batch crawling, current batch errors: {errors_batch}")
-                    break
-            else:
-                logger.error(f"page not loaded. exit")
-                return False, errors
-
-        except Exception as e:
-            logger.error(f"unexpected error: {e}")
-            break
-
-        finally:
-            close_playwright(ob_driver.playwright, ob_driver.browser, ob_driver.context, ob_driver.page)
-            logger.info(f"card crawler quited clean.")
-    
+            complete, result = crawl_and_publish(
+                page, uid=uid, url=url, mahale=mahale, category=category,
+                is_ejare=is_ejare, factory=factories[category],
+                publish=add_final_card_to_redis,
+                attempts=settings.CRAWL_PAGE_ATTEMPTS,
+                timeout_ms=settings.CRAWL_TITLE_TIMEOUT_MS,
+                diagnostic_root=settings.MEDIA_ROOT,
+            )
+            if not complete:
+                errors.extend(result["file_errors"])
+        except Exception as error:
+            logger.exception("Could not publish crawl result uid=%s", uid)
+            return False, [*errors, str(error)]
     return True, errors
+
+
+def crawl_files():
+    batch_size = 50
+    remaining = settings.MAX_FILE_CRAWL
+    errors, driver = [], None
+    try:
+        while remaining is None or remaining > 0:
+            current_size = min(batch_size, remaining) if remaining is not None else batch_size
+            if driver is None:
+                driver = PkayWrightStealth()
+                page = driver.page
+            else:
+                page = driver.get_new_page()
+            if page is None:
+                return False, [*errors, "Browser page unavailable"]
+            logger.info("Page ready to crawl %s files in this batch.", current_size)
+            status, batch_errors = crawl_file_batch(page, current_size)
+            errors.extend(batch_errors)
+            if not status:
+                # An empty queue is normal; a publication failure is not.
+                return not bool(batch_errors), errors
+            if remaining is not None:
+                remaining -= current_size
+        return True, errors
+    except Exception as error:
+        logger.exception("Crawler failed before completing the batch")
+        return False, [*errors, str(error)]
+    finally:
+        if driver is not None:
+            close_playwright(driver.playwright, driver.browser, driver.context, driver.page)
+            logger.info("Card crawler stopped cleanly.")

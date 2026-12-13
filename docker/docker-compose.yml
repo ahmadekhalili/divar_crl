@@ -1,6 +1,30 @@
 version: '3.8'
 
 services:
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.worker
+    image: divar_worker
+    command: ["python", "manage.py", "listen_redis"]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    env_file:
+      - ../.env
+    environment:
+      DJANGO_REDIS_HOST: redis
+      POSTGRES_HOST: postgres
+    volumes:
+      - ../:/app/divar_crl
+    networks:
+      - fastapi-network
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   fastapi:
     build:
       context: ../..

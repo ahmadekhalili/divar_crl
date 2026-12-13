@@ -8,8 +8,8 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 
 # Create logs directory if it doesn't exist
-LOGS_DIR = BASE_DIR / 'logs'
-LOGS_DIR.mkdir(exist_ok=True)
+LOGS_DIR = Path(os.environ.get('DIVAR_LOG_DIR', str(BASE_DIR / 'logs')))
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
 CENTRAL_LOGGING_CONFIG = {
     'version': 1,

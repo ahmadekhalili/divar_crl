@@ -1,172 +1,87 @@
 # 🏠 Divar CRL - Real Estate Crawler
 
-A Django-based web crawler system for scraping real estate listings from Divar.ir with multi-threaded processing and advanced data extraction capabilities.
+A Django crawler for Divar real estate listings. Browse apartments, villas and land in [Django admin](http://localhost:8000/admin/).
 
-## 🚀 project Starts
+## 🏗️ How It Works
 
-### 1. Prerequisites Installation
+1. **Crawl** — Extract details for each queued listing with [`main/crawl_pipeline.py → card.run(page)`](main/crawl_pipeline.py#L36).
+2. **Redis** — [`crawl_and_publish()`](main/crawl_pipeline.py#L14) writes each result to `data_stream` via [`main/redis_client.py → add_final_card_to_redis()`](main/redis_client.py#L37).
+3. **PostgreSQL** — The worker saves listings by `uid` with [`main/services/redis_consumer.py → save_to_postgres()`](main/services/redis_consumer.py#L54).
 
-#### 📦 Required Services
-- mongo
-- redis
-- fastapi
+## 🚀 Getting Started
+
+### 1. 📦 Required Services
+
+Run these commands from the project root. The crawler runs locally. Redis, PostgreSQL and the Django worker share the Docker network `fastapi-network`.
+
 ```bash
-# build containers (mongo, redis, postgres, fastapi)
-docker run -d --name mongo -p 27017:27017 -v mongo_data:/data/db --network fastapi-network mongo:7
-docker run -d --name redis -p 6379:6379 -v redis_data:/data --network fastapi-network redis/redis-stack-server:latest
-docker run -d \
-  --name postgres \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=a13431343 \
-  -e POSTGRES_DB=divar \
-  -p 5432:5432 \
-  -v postgres-divar-data:/var/lib/postgresql/data \
-  --network fastapi-network \
-  postgres:16
-docker compose up --build -d     # this runs fastapi container in background. django should start manually
+# Install the crawler and browser locally
+python -m pip install -r requirements.txt
+python -m playwright install chromium
 
-# resume containers
-docker start mongo redis postgres
-docker start fastapi_app      # or test fastapi manually: uvicorn main:app --host 0.0.0.0 --port 8001 --log-level debug --access-log --reload
+# First run only — skip existing resources and replace change-me with your password
+docker network create fastapi-network
+docker run -d --name redis --network fastapi-network \
+  -p 127.0.0.1:6379:6379 -v redis_data:/data redis/redis-stack-server:latest
+docker run -d --name postgres --network fastapi-network \
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=divar \
+  -p 127.0.0.1:5432:5432 -v postgres-divar-data:/var/lib/postgresql/data postgres:16
 
-# other comands
-python manage.py crawl  # 🏃‍♂️ Start crawling (multi-threaded), recommended set socks5 proxy (http proxy not works)
-python manage.py update  # 🔄 Update existing listings and mark expired
-python manage.py runserver
-
-# list of images
-docker pull redis/redis-stack-server:latest
-docker pull postgres:16
-docker pull mongo:latest
-docker pull docker.elastic.co/elasticsearch/elasticsearch:latest
+# Resume existing containers
+docker start redis postgres
 ```
 
+### 2. 🔑 Environment Configuration
 
-
-#### 🍃 MongoDB Setup
-```bash
-mongo
-> use admin
-db.createUser({
-    user: "akh",
-    pwd: "a13431343",
-    roles: [{ role: "readWrite", db: "divar" }]
-})
-```
-
-### 2. Environment Configuration
-
-Create `.env` file in project root:
+Create `.env` in the project root. Replace `change-me` in both the Docker command and `.env` with the same password.
 
 ```env
-# 🧪 Testing Configuration
-SECURE_SSL_REDIRECT=False  # Disable for local development
-
-# 👤 Chrome Profile (optional)
-CHROME_PROFILE_PATH=C:\\Users\\Admin\\AppData\\Local\\Google\\Chrome\\User Data
-CHROME_PROFILE_FOLDER=Profile 7
-
-# 🔑 Database Credentials
+# 🔑 Database credentials
 REDIS_PASS=
 POSTGRES_DBNAME=divar
 POSTGRES_USERNAME=postgres
-POSTGRES_USERPASS=a13431343
-MONGO_USER_NAME=akh
-MONGO_USER_PASS=a13431343
-MONGO_DBNAME=divar
-MONGO_SOURCE=admin
-MONGO_HOST=127.0.0.1
+POSTGRES_USERPASS=change-me
 
-# 📁 File Paths
-SCREENSHOT_IMAGE_PATH=media/file_{uid}/file_images
+# 📁 Map screenshots
 screenshot_map_path=media/file_{uid}/file_mapes
+
+# Optional SOCKS5 proxy for Playwright
+# HTTP_PROXY=socks5://127.0.0.1:1080
 ```
 
-### 3. Core Configuration
+### 3. 🎯 Crawler Settings
 
-Configure crawler settings in `divar_crl/settings.py`:
+Set the target in [`divar_crl/settings.py`](divar_crl/settings.py). `FILES_URL(CATEGORY, IS_EJARE)` builds the Divar search URL.
 
 ```python
-# 🎯 Target Configuration (must be set together!)
-FILES_URL = "https://divar.ir/s/tehran/buy-apartment"
 CATEGORY = "apartment"  # Options: 'apartment', 'zamin_kolangy', 'vila'
-IS_EJARE = False  # True for rental, False for sale
-
-# 🧪 Testing
-TEST_MANUAL_CARD_SELECTION = None  # or [(file_uid, file_url)] for specific testing
+IS_EJARE = False        # True for rent, False for sale (zamin_kolangy is sale only)
+MAX_FILE_CRAWL = 4      # Listings per run, or None to drain the queue
+HEADLESS = True         # Set to False to watch the browser
 ```
 
+### 4. 🏃‍♂️ Start the Worker and Crawler
 
-### Test Endpoints
+```bash
+# Build the worker, apply migrations, then start automatic processing
+docker compose -f docker/docker-compose.yml build worker
+docker compose -f docker/docker-compose.yml run --rm worker python manage.py migrate --skip-checks
+docker compose -f docker/docker-compose.yml up -d worker  # Runs listen_redis in the container
 
-Access test features via Django views:
-- `http://localhost:8000/api/` - REST API endpoints for testing
+# Run locally in this order
+python manage.py crawl_files  # 🔍 Queue new URLs in uid_url_list and skip UIDs in unique_uid
+python manage.py crawl        # 🏠 Crawl queued listings and publish results to Redis
 
-## ⚙️ Configuration Details
-
-### 🎯 Target Settings
-All three settings must be configured together:
-
-| Setting | Description | Example Values |
-|---------|-------------|----------------|
-| `FILES_URL` | Target URL for crawling | Different URLs for each category/type |
-| `CATEGORY` | Property type | `apartment`, `zamin_kolangy`, `vila` |
-| `IS_EJARE` | Rental vs Sale | `True` (rental), `False` (sale) |
-
-**Example Auto-generation:**
-```
-Driver 1: /mnt/c/chrome/linux/chromedriver-linux64-1/chromedriver
-Driver 2: /mnt/c/chrome/linux/chromedriver-linux64-2/chromedriver
-Driver 3: /mnt/c/chrome/linux/chromedriver-linux64-3/chromedriver
+# Django admin
+python manage.py createsuperuser  # First run only
+python manage.py runserver        # http://localhost:8000/admin/
 ```
 
-### 🔍 Testing Specific Properties
+`crawl_files` calls [`get_cards_urluid()`](main/crawl.py#L1459) with `کیانشهر` by default. Set `location_to_search = False` in [`crawl_files.py`](main/management/commands/crawl_files.py#L35) to search all neighborhoods.
 
-For testing specific listings:
-```python
-# In settings.py
-TEST_MANUAL_CARD_SELECTION = [
-    ("abc123", "https://divar.ir/v/apartment-xyz"),
-    ("def456", "https://divar.ir/v/villa-abc")
-]
-```
+## 📝 Logging & Recovery
 
-## 🏗️ Architecture Overview
+- **`logs/web.log`** — `Queued crawl` confirms Redis received the result. `PostgreSQL committed` confirms the worker saved it.
+- **`logs/cards.log`** — The worker logs each acknowledged result with its UID, URL, errors and warnings (`✅` success, `✅⚠️` warnings, `❌` errors).
 
-### loggings
-- **card logs**: file level loggins (like ❌ failes saved file..., ✅ saved files..) done after saving files in mongo in fastapi_app/methods
-
-
-### ⚠️ Important Notes
-- **FastAPI Root**: Don't change FastAPI directory structure - Django media paths are calculated relative to FastAPI location
-- **Error Handling**: Errors are logged but don't re-raise to prevent double exceptions
-- **Thread Safety**: Use Redis for driver coordination in multi-threaded environment
-- **Proxy**: takes from os envirenmont (os.environ.get("HTTP_PROXY", ""))
-
-### 📝 Logging
-Centralized logging with separate files:
-- `django.log`, `driver.log`, `redis.log`, `fastapi.log`, `cards.log`
-
-## 🎯 Property Types Supported
-
-| Type | Description | Special Features |
-|------|-------------|------------------|
-| 🏠 **Apartment** | Full residential units | Floor, elevator, parking details |
-| 🏘️ **Vila** | Villa properties | Land area, different pricing structure |
-| 🏞️ **ZaminKolangy** | Land/old houses | Simplified data model |
-
-## 📋 Service Dependencies
-
-- **MongoDB** (port 27017) - Required for data storage
-- **Redis** (port 6379) - Required for task coordination  
-- **FastAPI** (port 8001) - Required for file operations
-- **PostgreSQL** (port 5432) - Optional additional database
-
-## Redis
-- **uid_url_list** table:
-    data_key: in db like. title_url_list: 1) "Title 1|https://example.com/page1"
-                                          2) "Title 2|https://example.com/page2"
-- **unique_uid** table:
-    used to track unique uids. is like: unique_uid: 1) "uid1" 2) "uid2"
-    Important: `unique_uid` remains untouched, but `uid_url_list` popes by card crawler thread (after crawled)
-- **data_stream** table: - Required for file operations
+See the [worker guide](docs/crawl-worker.md) for queue monitoring, failed listings and integration tests.

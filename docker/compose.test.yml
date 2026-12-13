@@ -1,0 +1,37 @@
+name: divar-worker-tests
+
+services:
+  postgres-test:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: worker_tests
+      POSTGRES_USER: worker_tests
+      POSTGRES_PASSWORD: worker_tests
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U worker_tests -d worker_tests"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis-test:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  worker-tests:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.worker
+    environment:
+      DJANGO_SETTINGS_MODULE: divar_crl.test_worker_settings
+      WORKER_TEST_POSTGRES_HOST: postgres-test
+      CRAWL_TEST_REDIS_URL: redis://redis-test:6379/0
+    command: ["python", "manage.py", "test", "main.test_worker", "main.test_admin", "main.test_prices", "main.test_crawl_integrity", "-v", "2"]
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+      redis-test:
+        condition: service_healthy
