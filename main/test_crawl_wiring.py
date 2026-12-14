@@ -5,8 +5,9 @@ from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, override_settings
 from django.core.management import call_command, CommandError
+from playwright.sync_api import sync_playwright
 
-from .crawl import Apartment, GetElement, GetValue, Vila, crawl_file_batch, crawl_files
+from .crawl import Apartment, GetElement, GetValue, Vila, ZaminKolangy, crawl_file_batch, crawl_files
 from .redis_client import get_uid_url_redis
 from .schemas import VilaItem
 
@@ -16,6 +17,51 @@ class CrawlerWiringTests(SimpleTestCase):
         environment = patch.dict(os.environ, {"screenshot_map_path": "media/file_{uid}/file_mapes"})
         environment.start()
         self.addCleanup(environment.stop)
+
+    def test_listing_info_row_open_and_collapsed(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content("""
+                <button class="kt-info-row" aria-expanded="true">
+                    <p class="kt-info-row__title">اطلاعات بیشتر</p>
+                    <p class="kt-description-row__text">انتشار آگهی: اشتباه</p>
+                </button>
+                <button class="kt-info-row kt-info-row--open kt-info-row--has-content"
+                        aria-expanded="true" onclick="this.remove()">
+                    <p class="kt-info-row__title">۲ ساعت پیش در پرند، فاز ۶، خ جهاد</p>
+                    <div class="kt-info-row__content">
+                        <p class="kt-description-row__text">انتشار آگهی: ۲۲ آذر ۱۴۰۵، ۱۷:۱۱
+آخرین به‌روز‌رسانی: ۲۲ آذر ۱۴۰۵، ۱۷:۱۱</p>
+                    </div>
+                </button>
+            """)
+            for category in (Apartment, Vila, ZaminKolangy):
+                with self.subTest(category=category):
+                    card = category(uid="Ab12_-34", is_ejare=False)
+                    card.crawl_time_and_address(GetElement(page, card))
+                    data = card.file.model_dump(mode="json")
+                    self.assertEqual(data["rough_address"], "پرند، فاز ۶، خ جهاد")
+                    self.assertEqual(data["rough_time"], "۲۲ آذر ۱۴۰۵، ۱۷:۱۱")
+                    self.assertEqual(data["rough_time_update"], "۲۲ آذر ۱۴۰۵، ۱۷:۱۱")
+
+            page.set_content("""
+                <button class="kt-info-row" aria-expanded="false"
+                        onclick="this.setAttribute('aria-expanded', 'true');
+                                 this.append(document.querySelector('template').content.cloneNode(true))">
+                    <p class="kt-info-row__title">دیروز در تهران، هروی</p>
+                </button>
+                <template><p class="kt-description-row__text">آخرین نردبان: ۱۲:۰۰
+آخرین به روز رسانی: ۲۲ آذر، ۱۰:۰۰
+انتشار آگهی: ۲۱ آذر، ۰۹:۱۵</p></template>
+            """)
+            self.assertEqual(GetElement(page).get_time_and_address(),
+                             ("۲۱ آذر، ۰۹:۱۵", "۲۲ آذر، ۱۰:۰۰", "تهران، هروی"))
+            browser.close()
+
+    def test_missing_update_is_not_substituted_with_another_time(self):
+        self.assertEqual(GetElement.parse_listing_times("آخرین نردبان: ۱۲:۰۰\nانتشار آگهی: ۱۰:۱۵"),
+                         ("۱۰:۱۵", ""))
 
     def test_actual_cardbox_uid_parser_excludes_tracking_parameters(self):
         ok, uid = GetElement(Mock()).get_uid("/v/listing/Ab12_-34?tracker_session_id=wrong")

@@ -32,7 +32,7 @@ def payload(**overrides):
         "created_at": "2026-11-01T18:31:17+00:00",
         "metraj": "75", "age": "5", "otagh": "2", "zamin_metraj": "100",
         "total_price": "1000", "price_per_meter": "10",
-        "rough_time": "today", "rough_address": "Area",
+        "rough_time": "yesterday", "rough_time_update": "today", "rough_address": "Area",
         "image_srcs": ["https://unreachable.invalid/photo.webp"],
         **overrides,
     }
@@ -48,6 +48,9 @@ class PersistenceTests(TestCase):
                 ), category, {"file_errors": ["No address"], "file_warns": ["No phone"]})
                 obj = model.objects.get(uid="example-123")
                 self.assertEqual(obj.agency, "")
+                self.assertEqual(obj.rough_time, "yesterday")
+                self.assertEqual(obj.rough_time_update, "today")
+                self.assertEqual(obj.rough_address, "Area")
                 self.assertEqual(obj.map_tiles_buildings["tile"][0]["building_name"], "School")
                 self.assertEqual(obj.crawl_errors, ["No address"])
                 self.assertEqual(obj.crawl_warnings, ["No phone"])
@@ -169,7 +172,9 @@ class RedisPersistenceTests(TransactionTestCase):
         message_id = self.publish()
         self.client.xgroup_create(self.stream, "other-group", id="0")
         self.worker.run(once=True)
-        self.assertTrue(Apartment.objects.filter(uid="example-123").exists())
+        row = Apartment.objects.get(uid="example-123")
+        self.assertEqual((row.rough_time, row.rough_time_update, row.rough_address),
+                         ("yesterday", "today", "Area"))
         self.assertEqual(self.client.xpending(self.stream, self.worker.group)["pending"], 0)
         self.assertEqual(self.client.xrange(self.stream)[0][0], message_id)
         other = self.client.xreadgroup("other-group", "other", {self.stream: ">"})

@@ -48,7 +48,7 @@ class PropertyAdmin(admin.ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         sections = [
             ("Listing", {"fields": (
-                "uid", "title", "url", "mahale", "rough_address", "rough_time",
+                "uid", "title", "url", "mahale", "rough_address", "rough_time", "rough_time_update",
                 "is_ejare", "expired", "metraj", "description", "tags",
             )}),
             ("Price", {"fields": (

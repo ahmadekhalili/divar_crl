@@ -693,61 +693,40 @@ class GetElement:    # get specific element and return its value
             logger.error(f"Error getting agency info: {e}")
             return False, ''
 
-    def clean_rough_time(self, poblished_time):
-        pre_time = poblished_time.replace("انتشار آگهی: ", "")
-        logger.info(f"pre_time: {pre_time}")
-        return pre_time
-
-    def clean_rough_address(self, address):
-        # Extract parts using regex and returns clear address text or datetime object
-        address_match = re.search(r"در\s+(.*)$", address)  # take text after در like: تهران هروی
-        address_text = address_match.group(1).strip() if address_match else ""
-        
-        if address_text:
-            return address_text
-        else:
-            return ''
+    @staticmethod
+    def parse_listing_times(text):
+        # Match labels independently of line order, spacing and Persian half-spaces.
+        times = {}
+        for line in text.splitlines():
+            label, _, value = line.partition(":")
+            key = re.sub(r"[\s\u200b-\u200f]", "", label).replace("ي", "ی")
+            times[key] = value.strip()
+        return times.get("انتشارآگهی", ""), times.get("آخرینبروزرسانی", "") or times.get("آخرینبهروزرسانی", "")
 
     def get_time_and_address(self):
-        """
-        استخراج زمان تقریبی و آدرس از صفحه آگهی
-        """
-        # for example: time: انتشار آگهی: ۱۶ بهمن ۱۴۰۴، ۱۱:۴۵
-        # address: تهران هروی
-        poblished_time, address = "", ""
+        """Read publication time, latest update and address independently."""
+        published = updated = address = ""
         try:
-            # click on toolbox to open up time information to retrive
-            logger.info(f"started crawl time&address")
-            button_toolbox = self.page.locator("div.kt-toolbox-header button.kt-toolbox-header__title-group")
-            button_toolbox.click(timeout=10000)
+            title = self.page.locator(".kt-info-row__title").filter(
+                has_text=re.compile(r"\sدر\s|پیش\s*$")
+            )
+            row = self.page.locator("button.kt-info-row:visible").filter(has=title).first
+            heading = row.locator(".kt-info-row__title").text_content(timeout=5000)
+            parts = re.split(r"\s+در\s+", heading.strip(), maxsplit=1)
+            if len(parts) == 2:
+                address = parts[1].strip()
 
-            span_toolbox = button_toolbox.locator("span.kt-toolbox-header__title.title-wP3315")  
-            address_text = span_toolbox.text_content().strip()      # it is like: "۴ هفته پیش در تهران، کیانشهر، خ صالحی"
-            if address_text:
-                address = self.clean_rough_address(address_text)
-            else:
-                logger.error(f"get rough address element but blank value. {address_text}")
-                self.file.file_errors.append("get rough address element but blank value")
-                
-            # it open as toolbox after click on button_toolbox
-            times_el = self.page.locator("p.kt-description-row__text.kt-description-row__text--primary.kt-description-row__text--small")
-            
-            times_text = times_el.text_content().strip()
-            if times_text:
-                times = times_text.split("\n")  # times is like: ["آخرین نردبان: ۱۶ بهمن ۱۴۰۴، ۱۱:۴۵", "انتشار آگهی: ۶ اسفند ۱۴۰۴، ۱۲:۳۷"]
-                poblished_time = self.clean_rough_time(times[0])
-            else:
-                logger.error(f"get rough times element but blank value. {times_text}")
-                self.file.file_errors.append("get rough time element but blank value")
-            
-            if poblished_time and address:
-                return True, (poblished_time, address)
-            else:
-                return False, ''  # maybe both or one of them is blank
-            
-        except Exception as e:
-            logger.error(f"error getting rough time & address. error: {e}")
-            return False, ''
+            if row.get_attribute("aria-expanded", timeout=2000) == "false":
+                row.click(timeout=3000)
+            details = row.locator(".kt-description-row__text").filter(
+                has_text=re.compile(r"انتشار|آخرین")
+            ).first
+            text = details.text_content(timeout=3000)
+            published, updated = self.parse_listing_times(text)
+        except Exception as error:
+            logger.warning("Could not read listing time and address: %s", error)
+        return published, updated, address
+
 
 class GetValue:       # get final values ready to add in file fields
     def __init__(self, page, file_crawl=None, retry=2):
@@ -1109,6 +1088,11 @@ class FileBase:
         self.file_errors = []
         self.screenshot_map_path = env('screenshot_map_path').format(uid=uid)
 
+    def crawl_time_and_address(self, get_element):
+        self.file.rough_time, self.file.rough_time_update, self.file.rough_address = (
+            get_element.get_time_and_address()
+        )
+
     def get_agency(self, get_element):  # agency element available in some files (only in "amlaki" files)
         try:
             agency = get_element.get_agency_info()
@@ -1153,11 +1137,7 @@ class Apartment(FileBase):
             get_value = GetValue(page, file_crawl=self)
             self.file.title = get_value.get_title_of_file()
 
-            is_timeaddress = get_element.get_time_and_address()  # returns blank if not found
-            if is_timeaddress[0]:
-                rough_time, rough_address = is_timeaddress[1]
-                self.file.rough_time = rough_time
-                self.file.rough_address = rough_address
+            self.crawl_time_and_address(get_element)
 
             self.file.metraj, self.file.age, self.file.otagh = get_value.get_metraj_age_oragh()
 
@@ -1344,11 +1324,7 @@ class ZaminKolangy(Apartment):  # general_features, specs, features removed
             get_value = GetValue(page, file_crawl=self)
             self.file.title = get_value.get_title_of_file()
 
-            is_timeaddress = get_element.get_time_and_address()  # returns blank if not found
-            if is_timeaddress[0]:
-                rough_time, rough_address = is_timeaddress[1]
-                self.file.rough_time = rough_time
-                self.file.rough_address = rough_address
+            self.crawl_time_and_address(get_element)
 
             # in ZaminKolagy files, we have not ejare part.
             self.file.metraj, self.file.total_price, self.file.price_per_meter = get_value.get_tprice_pprice_floor("metraj", "total_price", "price_per_meter")
@@ -1397,11 +1373,7 @@ class Vila(Apartment):  # file data same with apartment
             get_value = GetValue(page, file_crawl=self)
             self.file.title = get_value.get_title_of_file()
 
-            is_timeaddress = get_element.get_time_and_address()  # returns blank if not found
-            if is_timeaddress[0]:
-                rough_time, rough_address = is_timeaddress[1]
-                self.file.rough_time = rough_time
-                self.file.rough_address = rough_address
+            self.crawl_time_and_address(get_element)
 
             self.file.metraj, self.file.age, self.file.otagh = get_value.get_metraj_age_oragh()
 

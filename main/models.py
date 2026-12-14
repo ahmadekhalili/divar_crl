@@ -18,8 +18,9 @@ class Property(models.Model):
     price_per_meter = models.DecimalField(max_digits=24, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal(0))])
     description = models.TextField(blank=True)
     tags = models.JSONField(default=list, blank=True)
-    rough_time = models.CharField(max_length=255, blank=True)
-    rough_address = models.CharField(max_length=255, blank=True)
+    rough_time = models.CharField(max_length=255, blank=True)  # تاریخ انتشار آگهی در دیوار
+    rough_time_update = models.CharField(max_length=255, blank=True)  # آخرین بروزرسانی
+    rough_address = models.CharField(max_length=255, blank=True)   
     vadie = models.CharField(max_length=100, blank=True)
     ejare = models.CharField(max_length=100, blank=True)
     vadie_exchange = models.CharField(max_length=100, blank=True)
@@ -30,7 +31,7 @@ class Property(models.Model):
     map_tiles_buildings = models.JSONField(default=dict, blank=True)
     url = models.URLField(max_length=1000)
     expired = models.BooleanField(default=False, db_index=True)
-    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)  # Propery obj creation datetime of 
     updated_at = models.DateTimeField(auto_now=True)
     last_crawled_at = models.DateTimeField(null=True, blank=True, db_index=True)
     crawl_errors = models.JSONField(default=list, blank=True)

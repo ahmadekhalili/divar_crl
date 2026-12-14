@@ -255,7 +255,7 @@ CARD_CRAWLER_PENDDINGS = 30     # in sec; how much wait and exit thread.
 #CARDS_EACH_DRIVER = 3    # how much cards crawl with each driver. agent and .. refresh after CARDS_EACH_DRIVER cards crawled
 REDIS_MAX_CONNECTIONS = 10
 
-MAX_FILE_CRAWL = 4  # number of files to crawl, put None if want unlimit (until no more files in redis)
+MAX_FILE_CRAWL = 5  # number of files to crawl, put None if want unlimit (until no more files in redis)
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
 WRITE_REDIS_POSTGRES = True

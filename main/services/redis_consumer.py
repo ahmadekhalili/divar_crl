@@ -103,7 +103,7 @@ def save_to_postgres(data, category, extra=None, received_at=None):
     values = item.model_dump(exclude={"uid", "created_at", "updated_at"})
     for name in PRICE_FIELDS:
         values[name] = parse_toman_v1(values.get(name))
-    expected = ["metraj", "rough_time", "rough_address"]
+    expected = ["metraj", "rough_time", "rough_time_update", "rough_address"]
     expected.extend(["vadie", "ejare"] if item.is_ejare else ["total_price", "price_per_meter"])
     if category in ("apartment", "vila"):
         expected.extend(["age", "otagh"])

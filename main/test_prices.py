@@ -118,7 +118,7 @@ class DecimalPriceMigrationTests(TransactionTestCase):
 
     def setUp(self):
         self.apps = self.migrate(self.old)
-        self.addCleanup(self.migrate, self.new)
+        self.addCleanup(self.migrate, MigrationExecutor(connection).loader.graph.leaf_nodes("main"))
 
     def test_migration_converts_old_text_and_can_restore_it_exactly(self):
         original = "\u200f۹,۳۰۰,۰۰۰,۰۰۰ تومان"

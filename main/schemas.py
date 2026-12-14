@@ -10,6 +10,9 @@ class GeneralItem(BaseModel):
     agency: Optional[str] = ""
     mahale: Optional[str] = ""
     is_personal: Optional[bool] = None
+    rough_time: str = Field("", max_length=255)
+    rough_time_update: str = Field("", max_length=255)
+    rough_address: str = Field("", max_length=255)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None
 
@@ -37,8 +40,6 @@ class ApartmentItem(GeneralItem):
     general_features: List[str] = Field(default_factory=list)
     description: Optional[str] = ""
     tags: List[str] = Field(default_factory=list)
-    rough_time: str = Field("", max_length=255)
-    rough_address: str = Field("", max_length=255)
     vadie: Optional[str] = ""
     ejare: Optional[str] = ""
     vadie_exchange: Optional[str] = ""
@@ -61,8 +62,6 @@ class ZaminKolangyItem(GeneralItem):
     price_per_meter: Optional[str] = Field("", max_length=100)
     description: Optional[str] = ""
     tags: List[str] = Field(default_factory=list)
-    rough_time: str = Field("", max_length=255)
-    rough_address: str = Field("", max_length=255)
     vadie: Optional[str] = ""
     ejare: Optional[str] = ""
     vadie_exchange: Optional[str] = ""
@@ -86,8 +85,6 @@ class VilaItem(GeneralItem):
     general_features: List[str] = Field(default_factory=list)
     description: Optional[str] = ""
     tags: List[str] = Field(default_factory=list)
-    rough_time: str = Field("", max_length=255)
-    rough_address: str = Field("", max_length=255)
     vadie: Optional[str] = ""
     ejare: Optional[str] = ""
     vadie_exchange: Optional[str] = ""
