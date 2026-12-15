@@ -1,0 +1,6 @@
+data/raw/*
+!data/raw/ads.example.csv
+artifacts/*/*
+!artifacts/*/.gitkeep
+.venv/
+.ruff_cache/

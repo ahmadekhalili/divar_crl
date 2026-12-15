@@ -1,0 +1,90 @@
+{% load static %}
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>تشخیص نوع آگهی ملکی</title>
+  <link rel="stylesheet" href="{% static 'description_classifier/classifier.css' %}">
+  <script defer src="{% static 'description_classifier/classifier.js' %}"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="logo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v10H3zM8 12h8M8 16h5"/></svg>
+      </span>
+      <h1>تشخیص نوع آگهی ملکی</h1>
+      <span id="model" class="badge" role="status"></span>
+    </header>
+
+    <div class="card">
+      <nav aria-label="بخش‌های ابزار">
+        <button type="button" aria-controls="training" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></svg>
+          آموزش و ارزیابی
+        </button>
+        <button type="button" aria-controls="prediction" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+          تشخیص آگهی
+        </button>
+      </nav>
+
+      <section id="training">
+        <form id="train" method="post" enctype="multipart/form-data">
+          {% csrf_token %}
+          <div class="heading">
+            <h2>داده‌های آموزش</h2>
+            <span id="dataset-status" role="status"></span>
+          </div>
+          <div class="counts">
+            <div class="count">
+              <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg></span>
+              <div>آگهی شخصی<strong id="private">۰</strong></div>
+            </div>
+            <div class="count">
+              <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V3h10v18m0-12h4v12M9 7h2M9 11h2M9 15h2"/></svg></span>
+              <div>آگهی املاکی<strong id="agency">۰</strong></div>
+            </div>
+          </div>
+          <label class="picker">
+            <input id="dataset" name="dataset" type="file" accept=".csv,text/csv" aria-label="انتخاب فایل CSV">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg>
+            <span id="filename" dir="auto">فایل CSV آگهی‌ها را انتخاب کنید</span>
+            <span class="pick-button">انتخاب فایل</span>
+          </label>
+          <button class="primary" type="submit" disabled>اعتبارسنجی و آموزش مدل</button>
+          <p id="train-status" role="status" hidden></p>
+        </form>
+        <section id="results" aria-label="نتیجهٔ ارزیابی" hidden>
+          <div class="heading">
+            <h2>نتیجهٔ ارزیابی</h2>
+            <span class="score" dir="ltr">Macro F1 <strong id="f1"></strong></span>
+          </div>
+          <table>
+            <caption>ماتریس درهم‌ریختگی</caption>
+            <thead>
+              <tr><th scope="col">برچسب واقعی</th><th scope="col">تشخیص املاکی</th><th scope="col">تشخیص شخصی</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">املاکی</th><td></td><td></td></tr>
+              <tr><th scope="row">شخصی</th><td></td><td></td></tr>
+            </tbody>
+          </table>
+        </section>
+      </section>
+
+      <section id="prediction" hidden>
+        <form id="predict" method="post">
+          {% csrf_token %}
+          <h2><label for="text">متن آگهی</label></h2>
+          <textarea id="text" name="text" rows="8" placeholder="متن کامل آگهی را اینجا وارد کنید…" spellcheck="false"></textarea>
+          <button class="primary" type="submit">تشخیص آگهی</button>
+          <p id="predict-status" role="status" hidden></p>
+        </form>
+      </section>
+    </div>
+  </main>
+  {{ state|json_script:"initial-state" }}
+</body>
+</html>

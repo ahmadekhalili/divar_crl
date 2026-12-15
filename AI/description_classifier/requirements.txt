@@ -1,0 +1,10 @@
+Django>=5.2,<6
+hazm==0.12.1
+numpy==2.2.6
+scipy==1.15.3
+Pillow==12.2.0
+scikit-learn==1.7.2
+joblib==1.5.2
+threadpoolctl==3.6.0
+PyYAML==6.0.3
+pytest==8.4.2

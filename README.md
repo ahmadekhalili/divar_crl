@@ -4,7 +4,7 @@ A Django crawler for Divar real estate listings. Browse apartments, villas and l
 
 ## 🏗️ How It Works
 
-1. **Crawl** — Extract details for each queued listing with [`main/crawl_pipeline.py → card.run(page)`](main/crawl_pipeline.py#L36).
+1. **Crawl** — Extract queue listing with `main/crawl.py/get_cards_urluid.py`. Extract details for each queued listing with [`main/crawl_pipeline.py → card.run(page)`](main/crawl_pipeline.py#L36).
 2. **Redis** — [`crawl_and_publish()`](main/crawl_pipeline.py#L14) writes each result to `data_stream` via [`main/redis_client.py → add_final_card_to_redis()`](main/redis_client.py#L37).
 3. **PostgreSQL** — The worker saves listings by `uid` with [`main/services/redis_consumer.py → save_to_postgres()`](main/services/redis_consumer.py#L54).
 

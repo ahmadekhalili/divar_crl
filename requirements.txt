@@ -8,9 +8,8 @@ django-environ
 playwright        # playwright install chromium, sudo $(which playwright) install-deps chromium
 fake-useragent
 undetected-chromedriver
-Pillow
-numpy
-scipy
+hazm              # Version pinned in the shared classifier requirements below
+-r requirements-ml.txt
 pymongo
 python-dotenv
 django-redis

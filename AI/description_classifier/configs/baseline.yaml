@@ -1,0 +1,77 @@
+# All paths are relative to the project containing configs/.
+dataset:
+  path: data/raw/ads.csv
+  id: id
+  text: text
+  label: label
+  group: group_id
+classes:
+  agency: agency
+  private: private
+  unknown: unknown
+
+normalization:
+  mask_numbers: true  # Word branch only
+  min_digits: 10
+  placeholder: PHONE
+  word:
+    correct_spacing: true
+    remove_diacritics: true
+    remove_specials_chars: false
+    decrease_repeated_chars: true
+    persian_style: true
+    persian_numbers: true
+    unicodes_replacement: true
+    seperate_mi: true
+  tokenizer:
+    join_verb_parts: false
+  char:
+    unicode_form: NFC
+    normalize_newlines: true
+
+features:
+  weights: {word: 1.0, char: 1.0}
+  word:
+    analyzer: word
+    ngram_range: [1, 2]
+    min_df: 2
+    max_df: 0.98
+    max_features: 50000
+    sublinear_tf: true
+    lowercase: true
+    token_pattern: null
+  char:
+    analyzer: char
+    ngram_range: [2, 5]
+    min_df: 2
+    max_df: 0.995
+    max_features: 200000
+    sublinear_tf: true
+    lowercase: false
+
+seed: &seed 42
+svm:
+  C: 1.0
+  class_weight: balanced
+  max_iter: 10000
+  random_state: *seed
+  tol: 0.0001
+split:
+  test_size: 0.20
+  folds: 5
+  group_attempts: 32
+  max_class_fraction_error: 0.10
+duplicates:
+  near_threshold: 0.85
+  shingle_size: 3
+  max_pairs: 1000
+tuning:
+  enabled: false
+  C: [0.1, 1.0, 3.0, 10.0]
+review:
+  enabled: true
+  fraction: 0.10
+output:
+  model: artifacts/models/latest.joblib
+  reports: artifacts/reports
+  top_features: 40

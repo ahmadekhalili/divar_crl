@@ -1,9 +1,13 @@
 """Focused worker/admin tests; never use the application's live database."""
 
+import atexit
+import logging
 import os
 import tempfile
 
 _TEST_LOGS = tempfile.TemporaryDirectory(prefix="divar-tests-")
+# On Windows the log handles must close before TemporaryDirectory cleans up.
+atexit.register(logging.shutdown)
 os.environ["DIVAR_LOG_DIR"] = _TEST_LOGS.name
 
 for variable in ("POSTGRES_DBNAME", "POSTGRES_USERNAME", "POSTGRES_USERPASS"):

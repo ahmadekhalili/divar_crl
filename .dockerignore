@@ -18,3 +18,6 @@ screenshots
 db.sqlite3
 .agents
 .codex
+AI/description_classifier/data
+AI/description_classifier/artifacts
+AI/description_classifier/.venv
