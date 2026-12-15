@@ -35,5 +35,5 @@ class Command(BaseCommand):
         location_to_search = 'کیانشهر'
 
         #unique_cards_counts = get_cards_urluid(location_to_search)
-        get_cards_urluid(location_to_search)
+        get_cards_urluid(location_to_search, settings.LIMITED_MAX_FILES)
         logger.info("All threads complete.")

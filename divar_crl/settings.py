@@ -254,6 +254,7 @@ MAX_FILE_CRAWL = 50  # number of files to crawl, put None if want unlimit (until
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
 WRITE_REDIS_POSTGRES = True
+LIMITED_MAX_FILES = False         # LIMITED_MAX_FILES False, scroll until reach end of page.  LIMITED_MAX_FILES: True,  roughly get 20 cards
 
 # ignore all threads, only 1 thread
 TEST_MANUAL_CARD_SELECTION = []#[('test_uid', 'https://divar.ir/v/%DB%B7%DB%B6-%D9%85%D8%AA%D8%B1%DB%8C-%D8%AA%DA%A9-%D8%AE%D9%88%D8%A7%D8%A8-%D8%AF%D8%B1%DB%8C%D8%A7%DA%86%D9%87/AaZuK16s')]

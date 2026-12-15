@@ -34,6 +34,17 @@ pool = redis.ConnectionPool(
 REDIS = redis.Redis(connection_pool=pool)
 
 
+def save_result_key(message_id):
+    return f"{settings.CRAWL_STREAM}:{settings.CRAWL_CONSUMER_GROUP}:result:{message_id}"
+
+
+def wait_for_save_result(message_id):
+    reply = REDIS.blpop(save_result_key(message_id), timeout=settings.CARD_CRAWLER_PENDDINGS)
+    if reply is None:
+        raise TimeoutError(f"No PostgreSQL worker response for message {message_id}")
+    return reply[1]
+
+
 def add_final_card_to_redis(data, file_crawl_extra):
     try:
         message_id = REDIS.xadd(settings.CRAWL_STREAM, {'data': json.dumps(data, ensure_ascii=False),

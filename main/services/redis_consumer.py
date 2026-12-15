@@ -17,7 +17,7 @@ from pydantic import ValidationError as PayloadValidationError
 
 from central_logging import get_logger
 from main.models import Apartment, Vila, ZaminKolangy
-from main.redis_client import REDIS
+from main.redis_client import REDIS, save_result_key
 from main.schemas import ApartmentItem, VilaItem, ZaminKolangyItem
 from main.listing_integrity import CriticalListingError, required_listing_data
 from main.card_logging import card_result_line
@@ -158,6 +158,7 @@ def save_to_postgres(data, category, extra=None, received_at=None):
             for name, value in values.items():
                 setattr(instance, name, value)
             instance.save(update_fields=[*values, "updated_at"])
+    instance._crawl_event_created = created
     instance._crawl_event_errors = values["crawl_errors"]
     instance._crawl_event_warnings = values["crawl_warnings"]
     return instance
@@ -186,6 +187,15 @@ class RedisPostgresWorker:
             if "BUSYGROUP" not in str(error):
                 raise
 
+    def send_save_result(self, message_id, extra, result):
+        if not isinstance(extra, dict) or not extra.get("request_save_result"):
+            return
+        key = save_result_key(message_id)
+        with self.client.pipeline() as pipe:
+            pipe.rpush(key, result)
+            pipe.expire(key, 60)
+            pipe.execute()
+
     def process_message(self, message_id, entry):
         close_old_connections()
         data, extra = {}, {}
@@ -198,10 +208,11 @@ class RedisPostgresWorker:
                 raise CriticalListingError("Crawler exhausted critical title/uid extraction")
             received_at = datetime.fromtimestamp(int(message_id.split("-")[0]) / 1000, datetime_timezone.utc)
             instance = save_to_postgres(data, extra["category"], extra, received_at=received_at)
-        except (OperationalError, InterfaceError, ProgrammingError):
-            # Outages must not send otherwise valid records to the failed stream.
-            raise
         except Exception as error:
+            self.send_save_result(message_id, extra, "failed")
+            if isinstance(error, (OperationalError, InterfaceError, ProgrammingError)):
+                # Outages must not send otherwise valid records to the failed stream.
+                raise
             logger.exception("Failed to persist Redis message %s", message_id)
             pending = self.client.xpending_range(
                 self.stream, self.group, message_id, message_id, 1
@@ -232,6 +243,7 @@ class RedisPostgresWorker:
 
         # transaction.atomic has committed. Never XDEL: other groups or replay
         # may still need the original message.
+        self.send_save_result(message_id, extra, "created" if instance._crawl_event_created else "duplicate")
         if self.client.xack(self.stream, self.group, message_id):
             card_logger.info(card_result_line(
                 instance.uid, instance.url,

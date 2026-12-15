@@ -12,7 +12,8 @@ logger = logging.getLogger("web")
 
 
 def crawl_and_publish(page, *, uid, url, mahale, category, is_ejare, factory,
-                      publish, attempts=3, timeout_ms=10000, diagnostic_root=None):
+                      publish, attempts=3, timeout_ms=10000, diagnostic_root=None,
+                      request_save_result=False):
     data = {"uid": uid, "url": url, "mahale": mahale, "is_ejare": is_ejare,
             "created_at": datetime.now(timezone.utc).isoformat()}
     errors, warnings = [], []
@@ -70,5 +71,7 @@ def crawl_and_publish(page, *, uid, url, mahale, category, is_ejare, factory,
     extra = {"category": category, "crawl_status": status,
              "file_errors": list(dict.fromkeys(errors)), "file_warns": list(dict.fromkeys(warnings))}
     # Redis failures propagate; a failed publication is never reported as saved.
-    publish(data, extra)
-    return status == "complete", extra
+    if request_save_result and status == "complete":
+        extra["request_save_result"] = True
+    message_id = publish(data, extra)
+    return status == "complete", {**extra, "message_id": message_id}

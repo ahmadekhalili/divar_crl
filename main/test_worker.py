@@ -19,7 +19,7 @@ from django.db.utils import OperationalError, ProgrammingError
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 
 from .models import Apartment, Vila, ZaminKolangy
-from .redis_client import add_final_card_to_redis
+from .redis_client import add_final_card_to_redis, wait_for_save_result
 from .services.redis_consumer import RedisPostgresWorker, save_to_postgres
 from .services.redis_consumer import card_logger
 from .listing_integrity import CriticalListingError
@@ -193,6 +193,19 @@ class RedisPersistenceTests(TransactionTestCase):
         self.assertEqual(self.client.xpending(self.stream, self.worker.group)["pending"], 0)
         log.assert_called_once()
 
+    @override_settings(CARD_CRAWLER_PENDDINGS=1)
+    def test_save_results_are_per_message_and_duplicates_still_update(self):
+        extra = {"category": "apartment", "request_save_result": True}
+        first = self.publish(extra=extra)
+        newer = self.publish(payload(title="Updated", created_at="2026-11-02T00:00:00Z"), extra)
+        invalid = self.publish(payload(title=""), extra)
+        self.worker.run(once=True)
+        with patch("main.redis_client.REDIS", self.client):
+            self.assertEqual(wait_for_save_result(newer), "duplicate")
+            self.assertEqual(wait_for_save_result(first), "created")
+            self.assertEqual(wait_for_save_result(invalid), "failed")
+        self.assertEqual(Apartment.objects.get().title, "Updated")
+
     def test_cards_file_has_one_line_in_the_old_format_even_if_message_is_reprocessed(self):
         message_id = self.publish()
         entries = self.client.xreadgroup(self.worker.group, self.worker.consumer, {self.stream: ">"})
@@ -269,12 +282,15 @@ class RedisPersistenceTests(TransactionTestCase):
         self.assertEqual(Apartment.objects.count(), 1)
         self.assertEqual(self.client.xpending(self.stream, self.worker.group)["pending"], 0)
 
+    @override_settings(CARD_CRAWLER_PENDDINGS=1)
     def test_postgres_outage_keeps_message_pending_even_at_retry_limit(self):
         self.worker.max_deliveries = 1
-        self.publish()
+        message_id = self.publish(extra={"category": "apartment", "request_save_result": True})
         with patch("main.services.redis_consumer.save_to_postgres", side_effect=OperationalError("offline")):
             with self.assertRaises(OperationalError):
                 self.worker.run_once(block=False)
+        with patch("main.redis_client.REDIS", self.client):
+            self.assertEqual(wait_for_save_result(message_id), "failed")
         self.assertEqual(self.client.xpending(self.stream, self.worker.group)["pending"], 1)
         self.assertEqual(self.client.xlen(self.failed), 0)
 

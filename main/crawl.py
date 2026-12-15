@@ -16,7 +16,7 @@ import environ
 from pathlib import Path
 
 from .methods import close_playwright, get_map_urls_in_size, MapTileHandlerDivar
-from .redis_client import set_uid_url_redis, get_uid_url_redis, add_final_card_to_redis
+from .redis_client import set_uid_url_redis, get_uid_url_redis, add_final_card_to_redis, wait_for_save_result
 from .init import get_browser_simple, get_browser, PkayWrightStealth
 
 logger = get_logger('web')
@@ -1596,7 +1596,8 @@ def crawl_file_batch(page, batch_size=50):
     if not settings.WRITE_REDIS_POSTGRES:
         raise ValueError("WRITE_REDIS_POSTGRES must be enabled to persist crawl results")
     errors = []
-    for _ in range(batch_size):
+    limited = settings.MAX_FILE_CRAWL is not None
+    while batch_size > 0:
         uid, url, mahale = get_uid_url_redis()
         if uid is None and url is None:
             logger.info("No more cards in the input queue.")
@@ -1608,14 +1609,19 @@ def crawl_file_batch(page, batch_size=50):
                 page, uid=uid, url=url, mahale=mahale, category=category,
                 is_ejare=is_ejare, factory=factories[category],
                 publish=add_final_card_to_redis,
+                request_save_result=limited,
                 attempts=settings.CRAWL_PAGE_ATTEMPTS,
                 timeout_ms=settings.CRAWL_TITLE_TIMEOUT_MS,
                 diagnostic_root=settings.MEDIA_ROOT,
             )
             if not complete:
                 errors.extend(result["file_errors"])
+            elif limited and wait_for_save_result(result["message_id"]) == "duplicate":
+                logger.info("Existing PostgreSQL uid=%s, quota unchanged.", uid)
+                continue
+            batch_size -= 1
         except Exception as error:
-            logger.exception("Could not publish crawl result uid=%s", uid)
+            logger.exception("Could not publish or confirm crawl result uid=%s", uid)
             return False, [*errors, str(error)]
     return True, errors
 

@@ -97,13 +97,40 @@ class CrawlerWiringTests(SimpleTestCase):
         with patch("main.redis_client.REDIS.blpop", return_value=None):
             self.assertEqual(get_uid_url_redis(), (None, None, ""))
 
+    @override_settings(MAX_FILE_CRAWL=None)
     def test_crawler_never_emits_a_second_card_summary_after_publication(self):
         with patch("main.crawl.get_uid_url_redis", return_value=("Ab12_-34", "/v/Ab12_-34", "Area")), \
                 patch("main.crawl.crawl_and_publish", return_value=(True, {"file_errors": []})), \
+                patch("main.crawl.wait_for_save_result") as wait, \
                 self.assertNoLogs("cards", level="INFO"):
             complete, errors = crawl_file_batch(Mock(), batch_size=1)
+        wait.assert_not_called()
         self.assertTrue(complete)
         self.assertEqual(errors, [])
+
+    @override_settings(MAX_FILE_CRAWL=1)
+    def test_only_duplicate_uids_leave_quota_unchanged(self):
+        for outcome in ("created", "failed"):
+            with self.subTest(outcome=outcome), \
+                    patch("main.crawl.get_uid_url_redis", side_effect=[
+                        ("old", "/v/old", ""), ("next", "/v/next", ""),
+                    ]), \
+                    patch("main.crawl.crawl_and_publish", side_effect=[
+                        (True, {"message_id": "1-0"}), (True, {"message_id": "2-0"}),
+                    ]), \
+                    patch("main.crawl.wait_for_save_result", side_effect=["duplicate", outcome]) as wait, \
+                    patch("main.crawl.PkayWrightStealth"), patch("main.crawl.close_playwright"):
+                self.assertEqual(crawl_files(), (True, []))
+                self.assertEqual([call.args[0] for call in wait.call_args_list], ["1-0", "2-0"])
+
+    @override_settings(MAX_FILE_CRAWL=1)
+    def test_worker_timeout_is_not_reported_as_success(self):
+        with patch("main.crawl.get_uid_url_redis", return_value=("uid", "/v/uid", "")), \
+                patch("main.crawl.crawl_and_publish", return_value=(True, {"message_id": "1-0"})), \
+                patch("main.redis_client.REDIS.blpop", return_value=None):
+            complete, errors = crawl_file_batch(Mock(), batch_size=1)
+        self.assertFalse(complete)
+        self.assertIn("No PostgreSQL worker response", errors[0])
 
     @override_settings(MAX_FILE_CRAWL=51)
     def test_browser_remains_open_across_batches(self):
