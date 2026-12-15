@@ -34,10 +34,6 @@ CENTRAL_LOGGING_CONFIG = {
         'simple': {
             'format': '%(levelname)s %(message)s',
         },
-        # FastAPI formatters
-        'default': {
-            'format': '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        },
         'clean_card': {
             'format': '%(asctime)s - %(message)s'
         }
@@ -86,15 +82,6 @@ CENTRAL_LOGGING_CONFIG = {
             'formatter': 'reverse_verbose',
             'encoding': 'utf-8',
         },
-        # FastAPI handlers
-        'fastapi_file': {
-            'class': 'logging.handlers.RotatingFileHandler',
-            'filename': str(LOGS_DIR / 'fastapi.log'),
-            'maxBytes': 5*1024*1024,
-            'backupCount': 2,
-            'formatter': 'default',
-            'encoding': 'utf-8',
-        },
         'cards_file': {
             'class': 'logging.handlers.RotatingFileHandler',
             'filename': str(LOGS_DIR / 'cards.log'),
@@ -113,10 +100,6 @@ CENTRAL_LOGGING_CONFIG = {
             'class': 'logging.StreamHandler',
             'formatter': 'indented',
             'level': 'INFO',
-        },
-        'console_fastapi': {
-            'class': 'logging.StreamHandler',
-            'formatter': 'default'
         },
     },
     'loggers': {
@@ -155,12 +138,6 @@ CENTRAL_LOGGING_CONFIG = {
             'handlers': ['redis_handler'],
             'level': 'DEBUG',
             'propagate': False,
-        },
-        # FastAPI loggers
-        'fastapi': {
-            'handlers': ['fastapi_file'],
-            'level': 'DEBUG',
-            'propagate': False
         },
         'cards': {
             'handlers': ['cards_file'],

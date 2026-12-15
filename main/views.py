@@ -36,7 +36,6 @@ from .models import Apartment
 logger = get_logger('web')
 logger_separation = get_logger("web_separation")     # print on web.log but more cleaner  (without preficts)
 logger_file = get_logger('file')
-logger_card = get_logger('card')  # fastapi logger
 driver_logger = logging.getLogger('driver')
 logger_redis = logging.getLogger('redis')
 

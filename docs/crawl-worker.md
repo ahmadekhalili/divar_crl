@@ -1,7 +1,7 @@
 # Crawl persistence
 
 The supported path is `crawl -> Redis data_stream -> Django worker -> PostgreSQL`.
-FastAPI does not consume this stream. The admin panel and the application's listing
+The admin panel and the application's listing
 views use the same PostgreSQL models: `Apartment`, `Vila`, and `ZaminKolangy`.
 
 ## Start the worker
@@ -52,8 +52,7 @@ docker compose -f docker/docker-compose.yml up -d worker
 | `CRAWL_PAGE_ATTEMPTS` | `3` | Bounded attempts to obtain a real, nonempty title |
 | `CRAWL_TITLE_TIMEOUT_MS` | `10000` | Wait for title hydration on each page attempt |
 
-The legacy `.env` uses `REDIS_HOST=redis` for FastAPI. The separate
-`DJANGO_REDIS_HOST` setting keeps the Windows/WSL crawler using localhost.
+Leave `DJANGO_REDIS_HOST` unset for a local Windows/WSL crawler.
 MongoDB credentials are optional for the PostgreSQL pipeline.
 
 ## Delivery and recovery

@@ -13,14 +13,6 @@ hazm              # Version pinned in the shared classifier requirements below
 pymongo
 python-dotenv
 django-redis
-#concurrent-log-handler  # log in os level, so fastapi and django logd doesnt curropt each other
 mapbox-vector-tile
-motor
-uvicorn
-fastapi
-httpx
-aiofiles
 redis
 pydantic
-python-multipart
-httpx

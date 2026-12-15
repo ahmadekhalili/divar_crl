@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   worker:
     build:
@@ -25,27 +23,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  fastapi:
-    build:
-      context: ../..
-      dockerfile: divar_crl/docker/Dockerfile
-      args:
-        FASTAPI_PORT: ${FASTAPI_PORT:-8001}
-    image: divar_fastapi
-    container_name: fastapi_app
-    command: ["uvicorn", "fastapi_app.app:app", "--host", "${FASTAPI_BIND_HOST:-0.0.0.0}", "--port", "${FASTAPI_PORT:-8001}", "--reload"]
-    ports:
-      - "${FASTAPI_PORT:-8001}:${FASTAPI_PORT:-8001}"
-    volumes:
-      - ../:/app/divar_crl
-    #environment:
-    #  - PYTHONPATH=/app/divar_crl   # Every process sees this — no subprocess issues (no need mannually add dir via sys.path)
-    env_file:
-      - ../.env
-    networks:
-      - fastapi-network
-    restart: unless-stopped
-
 networks:
   fastapi-network:
-    external: true   # should create manually before running compose, because redis and mongo,.. should use same network.
+    external: true  # Shared with the existing Redis and PostgreSQL containers.

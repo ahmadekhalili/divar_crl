@@ -1,43 +1,17 @@
-# 🚀 FastAPI Docker Setup
+# Django worker
 
-## ⚡ Quick Start
+Compose runs the Django worker that reads listings from Redis and saves them
+to PostgreSQL. Run the crawler on the host. See the [project setup](../README.md)
+for the shared Docker network, database containers and `.env` settings.
 
-### 📋 Prerequisites
-Start Redis and MongoDB containers on your host machine:
-```bash
-docker start redis mongo  # you should add mongo and redis ipin .env (REDIS_HOST and MONGO_HOST)
+From the project root, build the worker, apply migrations and start it.
+
+```sh
+docker compose -f docker/docker-compose.yml build worker
+docker compose -f docker/docker-compose.yml run --rm worker python manage.py migrate --skip-checks
+docker compose -f docker/docker-compose.yml up -d worker
+docker compose -f docker/docker-compose.yml logs -f worker
 ```
 
-### 🔨 Build & Run
-```bash
-# Build and run in detached mode
-docker compose up --build -d   # rebuild images if have made any changes on Dockerfile.
-
-# Stop the service
-docker compose down
-```
-
-### ✅ Verification
-Test FastAPI by requesting: `http://192.168.1.103:8001/test`
-
-Expected response:
-```json
-{"status":"up","version":"0.1.0"}
-```
-
----
-
-## ⚙️ Configuration
-
-| Component | Requirement |
-|-----------|-------------|
-| **Redis & MongoDB** | Must be running on host before starting FastAPI container |
-| **Environment** | Edit `.env` in project root - changes are automatically synced to container |
-
----
-
-## 📝 Notes
-
-- ✨ Container automatically uses the latest `.env` configuration from project root
-- 📁 Logs are shared between host and container via volume mounting  
-- 🔧 Redis and MongoDB should be manually started on host machine before running FastAPI
+See the [worker guide](../docs/crawl-worker.md) for recovery procedures and
+isolated tests with disposable Redis and PostgreSQL containers.

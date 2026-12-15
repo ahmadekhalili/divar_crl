@@ -27,7 +27,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 logger = get_logger('web')
 logger_separation = get_logger("web_separation")     # print on web.log but more cleaner  (without preficts)
 logger_file = get_logger('file')
-logger_card = get_logger('card')  # fastapi logger
 driver_logger = logging.getLogger('driver')
 
 env = environ.Env()
@@ -265,7 +264,7 @@ class MapTileHandlerBalad:  # in crawl, its for divar canvas
         return f"{tile_x_y[0]}_{tile_x_y[1]}"
 
     def get_tile_location_and_buildings(self, pbf_url):
-        buildings_info = []   # in fastapi model field, buildings_info is list
+        buildings_info = []
         pbf = requests.get(pbf_url, timeout=15).content
         tile_dict = decode(pbf)
         if not "Points_of_Interest" in tile_dict:
