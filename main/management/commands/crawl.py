@@ -30,10 +30,6 @@ class Command(BaseCommand):
         signal.signal(signal.SIGINT, self.signal_handler)
         signal.signal(signal.SIGTERM, self.signal_handler)
 
-        max_files = settings.MAX_FILE_CRAWL
-        location_to_search = 'کیانشهر'
-
-        #unique_cards_counts = get_cards_urluid(location_to_search)
         status, errors = crawl_files()
         if not status:
             raise CommandError("Crawl did not complete: " + "; ".join(errors))

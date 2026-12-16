@@ -250,13 +250,13 @@ CARD_CRAWLER_PENDDINGS = 30     # in sec; how much wait and exit thread.
 #CARDS_EACH_DRIVER = 3    # how much cards crawl with each driver. agent and .. refresh after CARDS_EACH_DRIVER cards crawled
 REDIS_MAX_CONNECTIONS = 10
 
-MAX_FILE_CRAWL = 39  # number of files to crawl, put None if want unlimit (until no more files in redis)
+MAX_FILE_CRAWL = 50  # number of files to crawl, put None if want unlimit (until no more files in redis)
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
 WRITE_REDIS_POSTGRES = True
 LIMITED_MAX_FILES = False         # LIMITED_MAX_FILES False, scroll until reach end of page.  LIMITED_MAX_FILES: True,  roughly get 20 cards
 
-LOCATION_TO_SEARCH = 'کیانشهر'   # LOCATION_TO_SEARCH False means crawl to unlimited
+LOCATION_TO_SEARCH = 'مشیریه'   # LOCATION_TO_SEARCH False means crawl to unlimited
 
 # ignore all threads, only 1 thread
 TEST_MANUAL_CARD_SELECTION = []#[('test_uid', 'https://divar.ir/v/%DB%B7%DB%B6-%D9%85%D8%AA%D8%B1%DB%8C-%D8%AA%DA%A9-%D8%AE%D9%88%D8%A7%D8%A8-%D8%AF%D8%B1%DB%8C%D8%A7%DA%86%D9%87/AaZuK16s')]
