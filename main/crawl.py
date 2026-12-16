@@ -6,6 +6,7 @@ from django.conf import settings
 from .schemas import ApartmentItem, ZaminKolangyItem, VilaItem
 from .listing_integrity import clean_title, listing_identity, prepare_listing_page
 from .crawl_pipeline import crawl_and_publish
+from .card_discovery import discover_cards
 
 import logging
 import time
@@ -116,44 +117,6 @@ class RunModules:        # run a task (for example close map, go next image, ...
     def __init__(self, page, file=None, retry=2):
         self.page = page
         self.retry = retry
-
-    def close_map(self, retries=1):
-        """
-        کلیک روی دکمه 'بستن نقشه' که در لیست کارت‌ها نمایش داده می‌شود
-        (متفاوت از نقشه موقعیت هر فایل در صفحه جزئیات فایل)
-        """
-
-        logger.info(f"going to close map")
-        xpath = (
-            "//div[@role='button']"
-            "[.//div[contains(@class,'kt-fab-button--raised') "
-            "and normalize-space(text())='بستن نقشه']]"
-        )
-        
-        for attempt in range(1, retries + 1):
-            try:
-                # Playwright به صورت خودکار منتظر می‌ماند تا المان قابل کلیک شود
-                # و به صورت اتوماتیک scroll می‌کند و مشکلات overlay را هندل می‌کند
-                self.page.locator(xpath).click(timeout=10000)
-                logger.info(f"map closed successfully")
-                return  # موفقیت‌آمیز بود
-                
-            except Exception as e:
-                # اگر کلیک معمولی کار نکرد، از force click استفاده می‌کنیم
-                # (معادل JS click در Selenium)
-                if attempt < retries:
-                    logger.warning(f"Attempt {attempt} failed: {str(e)}. Retrying...")
-                    time.sleep(1)
-                else:
-                    try:
-                        logger.error(f"Normal click failed after {retries} attempts. Trying force click (JS fallback)")
-                        # force=True معادل کلیک JavaScript در Selenium است
-                        self.page.locator(xpath).click(force=True, timeout=5000)
-                        logger.info(f"map closed by force click (JS fallback)")
-                        return
-                    except Exception as final_error:
-                        logger.error(f"Could not click the button even with force click: {str(final_error)}")
-                        raise
 
     def next_image(self):
         """
@@ -1429,156 +1392,16 @@ class Vila(Apartment):  # file data same with apartment
 
 
 def get_cards_urluid(location_to_search=False, limited_max_files=False):
-    # get cards {'uid': uid, 'url': url, 'mahale': location_to_search} and add them to redis (via set_uid_url_redis)
-    # if limited_max_files True, grab cards apears in one screen (roughly 25 cards). limited_max_files False, scroll until reach end of page.
-    # if location_to_search False, search for all properties
-    unique_cards_counts = 0
-    playwright, browser, context, page = get_browser()
-    base_url = "https://divar.ir"
+    """Queue new listing URLs, optionally stopping after the first batch."""
     url = settings.FILES_URL(settings.CATEGORY, settings.IS_EJARE)
+    playwright, browser, context, page = get_browser()
+    added = 0
     try:
-        if not page:
-            raise
-        page.goto(url)  # Load the web page
-        crawl_modules = RunModules(page)
-
-        try:
-            crawl_modules.close_map(retries=1)
-            logger.info(f"map closed successfully")
-        except Exception as e:
-            logger.info(f"failed in map closing task. skipping.")
-
-        if location_to_search:  # if not provided location_to_search, search for all properties
-            try:
-                search_input = page.locator('input.kt-nav-text-field__input')
-                search_input.fill(location_to_search)
-                search_input.press('Enter')
-                # While Playwright has smart waiting, sometimes UI frameworks need a moment
-                time.sleep(1)
-            except Exception as e:
-                logger.error(f"failed add to search. error: {e}")
-        
-        try:
-            # Get the initial scroll height of the page
-            last_height = page.evaluate("document.body.scrollHeight")
-
-            cards = []  # using set() make unordered of cards
-            scroll_count = 0
-
-            while True:
-                cards_on_screen = []
-
-                # Try multiple selectors in case the website structure changes
-                card_selectors = [
-                    "article.kt-post-card",           # Current selector based on HTML
-                    "article.unsafe-kt-post-card",    # Previous selector (fallback)
-                    "article[class*='post-card']",    # Any article with post-card in class
-                    ".kt-post-card",                  # Class-only selector
-                    "article"                         # Ultimate fallback
-                ]
-                
-                # Iterate through each selector until we find one that returns cards and break
-                for i, card_selector in enumerate(card_selectors):
-                    try:
-                        logger.info(f"Trying card selector {i+1}/{len(card_selectors)}: {card_selector}")
-                        
-                        # In Playwright, we create a locator for the cards
-                        # This doesn't immediately search the DOM - it's a "recipe" for finding elements
-                        cards_locator = page.locator(card_selector)
-                        
-                        # Wait for at least one card to appear in the DOM
-                        try:
-                            cards_locator.first.wait_for(state='attached', timeout=10000)
-                        except:
-                            # If timeout occurs, this selector didn't work, try the next one
-                            raise Exception(f"No elements found for selector: {card_selector}")
-                        
-                        # Now get all matching cards as a list
-                        # The all() method returns a list of Locator objects, one for each matching element
-                        cards_on_screen = cards_locator.all()
-                        
-                        # Verify we actually got cards
-                        # In Playwright, all() returns an empty list if nothing matches
-                        if cards_on_screen:
-                            logger.info(f"Found {len(cards_on_screen)} cards with selector: {card_selector}")
-                            # Success! We found cards with this selector, so stop trying other selectors
-                            break
-                        else:
-                            # This shouldn't happen if wait_for succeeded, but adding for safety
-                            raise Exception(f"Selector matched but returned no cards: {card_selector}")
-                            
-                    except Exception as e:
-                        logger.warning(f"Selector {card_selector} failed: {e}")
-                        # Continue to the next selector in our fallback list
-                        continue
-
-                if not cards_on_screen:
-                    logger.error("Could not find any cards with any selector")
-                    break
-                get_element = GetElement(page)
-                cached_urls_of_cards = [card['uid'] for card in cards]
-                failes = []
-                for card in cards_on_screen:
-                    sucs_title = get_element.get_title_from_cardbox(card)
-                    sucs_url = get_element.get_url_from_cardbox(card)  # return like: True, url
-                    sucs_uid = get_element.get_uid(sucs_url[1])
-                    # some carts are blank or duplicate crawling. required to be checked here
-                    if sucs_title[0] and sucs_url[0]:
-                        # we dont want uid prints to mutch in our .log, to find faster specific file and debug it
-                        failes.append(True)
-                        #logger.info(f"succesfully obtained url and title of the card: {bool(sucs_url[1])}, {bool(sucs_title[1])}")
-                    else:
-                        failes.append(False)
-                        if sucs_url[0] and not sucs_title[0]:
-                            logger.error(f"Could not retrieve title for the card. url of card: {sucs_url[1]}, full error message: {sucs_title[1]}")
-                        elif not sucs_url[0] and sucs_title[0]:
-                            logger.error(f"Could not retrieve url for the card. title of card: {sucs_title[1]}, full error message: {sucs_url[1]}")
-                        else:
-                            logger.error(f"Could not retrieve title and url of the card. title error: {sucs_title}, url error: {sucs_url}")
-
-                    if sucs_url[0] and sucs_uid[0] and sucs_uid[1] not in cached_urls_of_cards:
-                        # absolute_url = urljoin(base_url, sucs_url[1])
-                        cards.append({'uid': sucs_uid[1], 'url': sucs_url[1], 'mahale': location_to_search})  # sucs_url[1] is full url
-                    else:  # some carts are blank, required to skip them
-                        pass
-                if all(failes):  # if successfully obtained all url and title of the screen (here is for lower logs prints!)
-                    logger.info("✅ successfully obtained all url and title of the screen")
-                else:
-                    number_of_failes = len([b for b in failes if not b])
-                    logger.error(f"❌ Could not retrieve title and url of the screen. failes: {number_of_failes * 100 / len(failes)}")
-                
-                try:
-                    unique_cards_counts += set_uid_url_redis(cards)
-                except Exception as e:
-                    logger.error(f"❌ failed add to redis. error: {e}")
-
-                if not limited_max_files:
-                    # Scroll down to the bottom of the page
-                    page.evaluate("window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })")  # more natural behavior: .mouse.wheel(0, 10000)
-                    scroll_count += 1
-                    logger.debug("scroll number {scroll_count}th done")
-                    time.sleep(1)  # Wait for the page to load new cards
-                    # Get the new scroll height and compare with the last scroll height
-                    new_height = page.evaluate("document.body.scrollHeight")
-                    # If the scroll height hasn't changed, we've reached end of scroll
-                    if new_height == last_height:
-                        break
-                    last_height = new_height
-                else:
-                    break  # skip scroll and exit while loop
-
-            logger.info(f"🏠 founded cards: {unique_cards_counts}")
-        except Exception as e:
-            logger.error(f"failed totally getting cards url&uid. error: {e}")
-
-    except Exception as e:
-        logger.error(f"failed running playwright. error: {e}")
-
+        for cards in discover_cards(page, url, location_to_search, limited_max_files):
+            added += set_uid_url_redis(cards)
+        return added
     finally:
         close_playwright(playwright, browser, context, page)
-        logger.info(f"---card finder quited clean.")
-
-    return unique_cards_counts
 
 
 def is_page_expired(page, url):

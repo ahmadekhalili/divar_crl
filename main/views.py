@@ -113,3 +113,4 @@ def admin_card_detail(request, uid):
         "main/index.html",
         {"property": property_data, "form": form},
     )
+

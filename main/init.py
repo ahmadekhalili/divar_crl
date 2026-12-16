@@ -56,10 +56,9 @@ def get_browser():
         ]
     )
     
-    # Create context with proxy and user agent
+    # Keep Chromium's native desktop user agent. A random mobile UA changes the results layout.
     proxy_server = os.environ.get("HTTP_PROXY", "")
     context_options = {
-        'user_agent': ua.chrome,
         'viewport': {'width': 1920, 'height': 1080},
          # Incognito is default behavior in Playwright contexts
     }

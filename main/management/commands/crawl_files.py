@@ -1,10 +1,7 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from django.core.management.base import BaseCommand
-from django.db import close_old_connections
 from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 
-from main.serializers import FileMongoSerializer
-from main.crawl import get_cards_urluid, crawl_files, get_cards_urluid
+from main.crawl import get_cards_urluid
 
 import sys
 import signal
@@ -15,7 +12,7 @@ logger = logging.getLogger('web')
 
 
 class Command(BaseCommand):
-    help = "get files list (properties)"
+    help = "Queue property listing URLs in Redis."
 
     def __init__(self):
         super().__init__()
@@ -31,9 +28,9 @@ class Command(BaseCommand):
         signal.signal(signal.SIGINT, self.signal_handler)
         signal.signal(signal.SIGTERM, self.signal_handler)
 
-        max_files = settings.MAX_FILE_CRAWL
-        location_to_search = 'کیانشهر'
-
-        #unique_cards_counts = get_cards_urluid(location_to_search)
-        get_cards_urluid(location_to_search, settings.LIMITED_MAX_FILES)
-        logger.info("All threads complete.")
+        try:
+            added = get_cards_urluid(settings.LOCATION_TO_SEARCH, settings.LIMITED_MAX_FILES)
+        except Exception as error:
+            logger.exception("Listing discovery failed")
+            raise CommandError(f"Listing discovery failed: {error}") from error
+        logger.info("Listing discovery complete. Queued %d new listings.", added)
