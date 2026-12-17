@@ -3,7 +3,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from django.conf import settings
 
-from main.crawl import get_cards_urluid, crawl_files
+from main.crawl import get_cards_list, crawl_files
 
 import sys
 import signal

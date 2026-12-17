@@ -29,7 +29,7 @@ import redis
 from .methods import write_by_django
 from .redis_client import REDIS as r, add_final_card_to_redis, set_uid_url_redis, get_files_for_update_redis
 from .init import get_browser_simple, aget_browser_simple, get_browser, PkayWrightStealth
-from .crawl import get_cards_urluid, crawl_files, crawl_file_batch, RunModules, GetValue
+from .crawl import get_cards_list, crawl_files, crawl_file_batch, RunModules, GetValue
 from .forms import ApartmentAdminForm
 from .models import Apartment
 
@@ -46,9 +46,9 @@ environ.Env.read_env(os.path.join(Path(__file__).resolve().parent.parent, '.env'
 class Test(APIView):
     """Simple fallback approach for closing the map button"""
     def get(self, request):
-        from .models import Property
+        from .models import Apartment
         title, ob_driver = None, None
-        #rn = get_cards_urluid("کیانشهر", limited_max_files=True)
+        #rn = get_cards_list("کیانشهر", limited_max_files=True)
         #crawl_files()
         try:
             url = "https://divar.ir/v/%D9%81%D8%B1%D9%88%D8%B4-%D9%88%DB%8C%DA%98%D9%87-%D8%AF%D9%88-%DA%A9%D9%84%D9%87-%D9%85%D8%AD%D8%AF%D9%88%D8%AF%D9%87-%D8%A8%D9%84%D9%88%D8%A7%D8%B1-%D8%A7%D9%85%D8%A7%D9%85-%D8%B1%D8%B6%D8%A7/QaEGFijk"
@@ -59,8 +59,7 @@ class Test(APIView):
         finally:
             if ob_driver:
                 ob_driver.close()
-        ps = Property.objects.first()
-        print(f"{ps.id}, {ps.total_price}")
+        properties = Apartment.objects.filter(last_crawled_at__isnull=False).order_by('-last_crawled_at')[:50]
         return Response({'success': f'Simple test completed, title: {title}'})
 
 '''

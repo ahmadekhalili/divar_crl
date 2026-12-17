@@ -1391,7 +1391,7 @@ class Vila(Apartment):  # file data same with apartment
             pass
 
 
-def get_cards_urluid(location_to_search=False, limited_max_files=False):
+def get_cards_list(location_to_search=False, limited_max_files=False):
     """Queue new listing URLs, optionally stopping after the first batch."""
     url = settings.FILES_URL(settings.CATEGORY, settings.IS_EJARE)
     playwright, browser, context, page = get_browser()
