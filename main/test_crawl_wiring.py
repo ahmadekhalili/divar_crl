@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, override_settings
 from django.core.management import call_command, CommandError
+from django.conf import settings
 from playwright.sync_api import sync_playwright
 
 from .crawl import Apartment, GetElement, GetValue, Vila, ZaminKolangy, crawl_file_batch, crawl_files
@@ -93,17 +94,19 @@ class CrawlerWiringTests(SimpleTestCase):
         self.assertEqual(card.file_errors, [])
         self.assertEqual(card.file_warns, ["Title recovered after 2 page attempts"])
 
+    @override_settings(LOCATION_TO_SEARCH=False)
     def test_empty_input_queue_returns_a_clean_sentinel(self):
         with patch("main.redis_client.REDIS.blpop", return_value=None):
-            self.assertEqual(get_uid_url_redis(), (None, None, ""))
+            self.assertEqual(get_uid_url_redis(mahale=settings.LOCATION_TO_SEARCH), (None, None, ""))
 
-    @override_settings(MAX_FILE_CRAWL=None)
+    @override_settings(MAX_FILE_CRAWL=None, LOCATION_TO_SEARCH="Area")
     def test_crawler_never_emits_a_second_card_summary_after_publication(self):
-        with patch("main.crawl.get_uid_url_redis", return_value=("Ab12_-34", "/v/Ab12_-34", "Area")), \
+        with patch("main.crawl.get_uid_url_redis", return_value=("Ab12_-34", "/v/Ab12_-34", "Area")) as get_card, \
                 patch("main.crawl.crawl_and_publish", return_value=(True, {"file_errors": []})), \
                 patch("main.crawl.wait_for_save_result") as wait, \
                 self.assertNoLogs("cards", level="INFO"):
             complete, errors = crawl_file_batch(Mock(), batch_size=1)
+        get_card.assert_called_once_with(mahale="Area")
         wait.assert_not_called()
         self.assertTrue(complete)
         self.assertEqual(errors, [])

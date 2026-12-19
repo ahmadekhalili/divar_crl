@@ -1421,7 +1421,7 @@ def crawl_file_batch(page, batch_size=50):
     errors = []
     limited = settings.MAX_FILE_CRAWL is not None
     while batch_size > 0:
-        uid, url, mahale = get_uid_url_redis()
+        uid, url, mahale = get_uid_url_redis(mahale=settings.LOCATION_TO_SEARCH)  # saving mahale is required for query bettew various housed (with different mahale)
         if uid is None and url is None:
             logger.info("No more cards in the input queue.")
             return False, errors
