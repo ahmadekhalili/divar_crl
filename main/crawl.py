@@ -918,31 +918,19 @@ class GetValue:       # get final values ready to add in file fields
 
 
     def get_description(self):
-        """
-        Extract and clean the description text
-        Removes special characters while keeping basic punctuation
-        """
         try:
-            # Extract and clean description
-            description_element = self.page.locator("div.post-page__section--padded div.kt-base-row.kt-base-row--large div.kt-base-row__start p.kt-description-row__text.kt-description-row__text--primary")
-            
-            # Check if element exists
+            description_element = self.page.locator(
+                "div.post-page__section--padded div.kt-base-row.kt-base-row--large "
+                "div.kt-base-row__start p.kt-description-row__text.kt-description-row__text--primary"
+            )
             if description_element.count() > 0:
                 description = description_element.first.text_content().strip()
-            else:
-                description = False
-            
-            if description:
-                # remove all symbols, only text + new lines + required signs
-                description_clean = re.sub(r'[^\w\s!@#$%^&*()\-_=+;:\'"~,،؛{}\]\[]', '', description)
-                return description_clean
-            else:
-                return self.file_crawl.file.description
-                
-        except Exception as e:
-            logger_file.error(f"couldn't get 'description' the card. error: {e}")
-            self.file_crawl.file_errors.append(f"couldn't get 'description' the card.")
-            return self.file_crawl.file.description
+                if description:
+                    return description
+        except Exception as error:
+            logger_file.error("Could not read the listing description: %s", error)
+            self.file_crawl.file_errors.append("couldn't get 'description' the card.")
+        return self.file_crawl.file.description
 
     def get_active_slide(self):
         """
