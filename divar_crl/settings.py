@@ -197,6 +197,8 @@ UNIQUE_UID = "unique_uid"
 CRAWL_STREAM = env('CRAWL_STREAM', default='data_stream')
 CRAWL_CONSUMER_GROUP = env('CRAWL_CONSUMER_GROUP', default='django_group')
 CRAWL_DEAD_LETTER_STREAM = env('CRAWL_DEAD_LETTER_STREAM', default='data_stream:failed')
+CRAWL_STREAM_RETENTION_SECONDS = env.int('CRAWL_STREAM_RETENTION_SECONDS', default=86400)
+CRAWL_STREAM_RETENTION_AFTER_ID = env('CRAWL_STREAM_RETENTION_AFTER_ID', default='')
 CRAWL_RETRY_IDLE_MS = env.int('CRAWL_RETRY_IDLE_MS', default=60000)
 CRAWL_MAX_DELIVERIES = env.int('CRAWL_MAX_DELIVERIES', default=5)
 CRAWL_PAGE_ATTEMPTS = env.int('CRAWL_PAGE_ATTEMPTS', default=3)
@@ -253,13 +255,13 @@ CARD_CRAWLER_PENDDINGS = 30     # in sec; how much wait and exit thread.
 #CARDS_EACH_DRIVER = 3    # how much cards crawl with each driver. agent and .. refresh after CARDS_EACH_DRIVER cards crawled
 REDIS_MAX_CONNECTIONS = 10
 
-MAX_FILE_CRAWL = 1  # number of files to crawl, put None if want unlimit (until no more files in redis)
+MAX_FILE_CRAWL = 100  # number of files to crawl, put None if want unlimit (until no more files in redis)
 MAX_IMAGE_CRAWL = 50  # skip further images, if a file has more that 20 images
 HEADLESS = True         # open browser or clrawl in headless mode, CHROME_PATH1_win should change manually
 WRITE_REDIS_POSTGRES = True
 LIMITED_MAX_FILES = False         # LIMITED_MAX_FILES False, scroll until reach end of page.  LIMITED_MAX_FILES: True,  roughly get 20 cards
 
-LOCATION_TO_SEARCH = 'اتابک'   # LOCATION_TO_SEARCH False means crawl to unlimited  اتابک   شوش
+LOCATION_TO_SEARCH = 'شوش'   # LOCATION_TO_SEARCH False means crawl to unlimited  اتابک   شوش
 
 # ignore all threads, only 1 thread
 TEST_MANUAL_CARD_SELECTION = []#[('test_uid', 'https://divar.ir/v/%DB%B7%DB%B6-%D9%85%D8%AA%D8%B1%DB%8C-%D8%AA%DA%A9-%D8%AE%D9%88%D8%A7%D8%A8-%D8%AF%D8%B1%DB%8C%D8%A7%DA%86%D9%87/AaZuK16s')]

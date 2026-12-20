@@ -47,6 +47,8 @@ docker compose -f docker/docker-compose.yml up -d worker
 | `CRAWL_STREAM` | `data_stream` | Source stream |
 | `CRAWL_CONSUMER_GROUP` | `django_group` | Existing PostgreSQL consumer group |
 | `CRAWL_DEAD_LETTER_STREAM` | `data_stream:failed` | Failed payload archive |
+| `CRAWL_STREAM_RETENTION_SECONDS` | `86400` | Minimum replay window for acknowledged source entries. Set to `0` to disable trimming. |
+| `CRAWL_STREAM_RETENTION_AFTER_ID` | empty | Enable retention for IDs strictly after this boundary. Use `0-0` on a fresh stream. |
 | `CRAWL_RETRY_IDLE_MS` | `60000` | Minimum idle time before recovering pending work |
 | `CRAWL_MAX_DELIVERIES` | `5` | Delivery limit for invalid payloads |
 | `CRAWL_PAGE_ATTEMPTS` | `3` | Bounded attempts to obtain a real, nonempty title |
@@ -70,10 +72,12 @@ MongoDB credentials are optional for the PostgreSQL pipeline.
   This transfer is atomic and checks consumer ownership. Failure to archive leaves
   the message pending. Redis/PostgreSQL outages and missing migrations are retried
   with backoff rather than archived as invalid data.
-- Source entries are not deleted after acknowledgement, including when DEBUG is
-  false. Other groups and manual replay may still need them. Monitor stream size
-  and define a retention policy only after all required groups have processed the
-  relevant entries; do not blindly trim unprocessed or pending messages.
+- When a retention boundary is configured, the worker checks source entries in
+  batches about once a minute. With Redis 8.2 or newer, `XDELEX ACKED` removes
+  entries past the boundary and older than the replay window only after all
+  consumer groups acknowledge them. To preserve an existing stream during an
+  upgrade, set the boundary to its `last-generated-id` at cutover. The failed
+  stream remains available for manual recovery.
 - Configure persistent Redis storage (for example AOF and a persistent volume)
   and normal PostgreSQL backups. Worker acknowledgement alone cannot protect an
   unpersisted Redis queue from loss of the Redis host.

@@ -2,9 +2,11 @@
 
 import json
 import os
+import re
 import socket
 import threading
 from datetime import datetime, timezone as datetime_timezone
+from time import monotonic, time
 from uuid import uuid4
 
 from django.conf import settings
@@ -26,6 +28,7 @@ from main.prices import PRICE_FIELDS, parse_toman_v1
 
 logger = get_logger("web")
 card_logger = get_logger("cards")
+STREAM_TRIM_BATCH = 500
 
 PROPERTY_TYPES = {
     "apartment": (ApartmentItem, Apartment),
@@ -171,12 +174,19 @@ class RedisPostgresWorker:
         self.stream = settings.CRAWL_STREAM
         self.group = settings.CRAWL_CONSUMER_GROUP
         self.dead_letter_stream = settings.CRAWL_DEAD_LETTER_STREAM
+        self.retention_seconds = settings.CRAWL_STREAM_RETENTION_SECONDS
+        self.retention_after_id = settings.CRAWL_STREAM_RETENTION_AFTER_ID
+        self.trim_cursor = self.retention_after_id
         self.retry_idle_ms = settings.CRAWL_RETRY_IDLE_MS
         self.max_deliveries = settings.CRAWL_MAX_DELIVERIES
         if self.retry_idle_ms < 1 or self.max_deliveries < 1:
             raise ValueError("CRAWL_RETRY_IDLE_MS and CRAWL_MAX_DELIVERIES must be positive")
         if self.dead_letter_stream == self.stream:
             raise ValueError("The crawl and dead-letter streams must be different")
+        if self.retention_seconds < 0:
+            raise ValueError("CRAWL_STREAM_RETENTION_SECONDS must be nonnegative")
+        if self.retention_after_id and not re.fullmatch(r"[0-9]+-[0-9]+", self.retention_after_id):
+            raise ValueError("CRAWL_STREAM_RETENTION_AFTER_ID must be a stream entry ID")
         self.consumer = f"django-{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:8]}"
         self.claim_cursor = "0-0"
 
@@ -241,8 +251,7 @@ class RedisPostgresWorker:
         finally:
             close_old_connections()
 
-        # transaction.atomic has committed. Never XDEL: other groups or replay
-        # may still need the original message.
+        # Acknowledge after commit. Stream retention accounts for other groups.
         self.send_save_result(message_id, extra, "created" if instance._crawl_event_created else "duplicate")
         if self.client.xack(self.stream, self.group, message_id):
             card_logger.info(card_result_line(
@@ -281,8 +290,34 @@ class RedisPostgresWorker:
                 processed += 1
         return processed
 
+    def trim_stream(self):
+        cutoff_ms = int((time() - self.retention_seconds) * 1000)
+        try:
+            entries = self.client.xrange(
+                self.stream, min=f"({self.trim_cursor}", max=f"({cutoff_ms}-0", count=STREAM_TRIM_BATCH,
+            )
+            deleted = []
+            if entries:
+                ids = [message_id for message_id, _ in entries]
+                deleted = self.client.execute_command(
+                    "XDELEX", self.stream, "ACKED", "IDS", len(ids), *ids,
+                )
+        except RedisError as error:
+            if isinstance(error, ResponseError) and str(error).lower().startswith("unknown command 'xdelex'"):
+                self.retention_seconds = 0
+                logger.warning("Stream retention requires Redis 8.2 or newer stream=%s", self.stream)
+            else:
+                logger.warning("Stream retention failed stream=%s: %s", self.stream, error)
+        else:
+            # Revisit entries that were still pending or unread on this pass.
+            self.trim_cursor = entries[-1][0] if len(entries) == STREAM_TRIM_BATCH else self.retention_after_id
+            trimmed = deleted.count(1)
+            if trimmed:
+                logger.info("Trimmed acknowledged entries stream=%s count=%s", self.stream, trimmed)
+
     def run(self, once=False):
         delay = 1
+        next_trim_at = 0
         try:
             while not self.stop_event.is_set():
                 try:
@@ -294,7 +329,12 @@ class RedisPostgresWorker:
                     while not self.stop_event.is_set():
                         processed = self.run_once(block=not once)
                         delay = 1
-                        if once and not processed and self.claim_cursor == "0-0":
+                        drained = once and not processed and self.claim_cursor == "0-0"
+                        trim_due = drained if once else monotonic() >= next_trim_at
+                        if self.retention_after_id and self.retention_seconds and trim_due:
+                            self.trim_stream()
+                            next_trim_at = monotonic() + 60
+                        if drained:
                             return
                 except (RedisError, OperationalError, InterfaceError, ProgrammingError):
                     logger.exception("Worker connection failed; retrying in %ss", delay)

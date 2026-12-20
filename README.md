@@ -22,7 +22,7 @@ python -m playwright install chromium
 # First run only — skip existing resources and replace change-me with your password
 docker network create fastapi-network
 docker run -d --name redis --network fastapi-network \
-  -p 127.0.0.1:6379:6379 -v redis_data:/data redis/redis-stack-server:latest
+  -p 127.0.0.1:6379:6379 -v redis_data:/data redis:8.2.13
 docker run -d --name postgres --network fastapi-network \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=divar \
   -p 127.0.0.1:5432:5432 -v postgres-divar-data:/var/lib/postgresql/data postgres:16

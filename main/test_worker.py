@@ -180,6 +180,27 @@ class RedisPersistenceTests(TransactionTestCase):
         other = self.client.xreadgroup("other-group", "other", {self.stream: ">"})
         self.assertEqual(other[0][1][0][0], message_id)
 
+    @override_settings(CRAWL_STREAM_RETENTION_AFTER_ID="1000-0", CRAWL_STREAM_RETENTION_SECONDS=10)
+    def test_retention_preserves_existing_recent_pending_and_unread_entries(self):
+        worker = RedisPostgresWorker(client=self.client)
+        ids = protected, eligible, pending, unread, recent = (
+            "1000-0", "2000-0", "3000-0", "4000-0", "95000-0",
+        )
+        for message_id in ids:
+            self.client.xadd(self.stream, {"data": "test"}, id=message_id)
+        self.client.xgroup_create(self.stream, "other-group", id="0")
+        self.client.xreadgroup(worker.group, worker.consumer, {self.stream: ">"})
+        self.client.xack(self.stream, worker.group, *ids)
+        self.client.xreadgroup("other-group", "other", {self.stream: ">"}, count=3)
+        self.client.xack(self.stream, "other-group", protected, eligible)
+
+        with patch("main.services.redis_consumer.time", return_value=100):
+            worker.run(once=True)
+
+        self.assertEqual([message_id for message_id, _ in self.client.xrange(self.stream)],
+                         [protected, pending, unread, recent])
+        self.assertEqual(self.client.xpending(self.stream, "other-group")["pending"], 1)
+
     def test_formatted_prices_cross_redis_and_are_saved_as_exact_decimals(self):
         original = payload(total_price="\u200f۹,۳۰۰,۰۰۰,۰۰۰ تومان", price_per_meter="١٦٩٬٠٩٠٬٠٠٠ تومان")
         self.publish(original)
